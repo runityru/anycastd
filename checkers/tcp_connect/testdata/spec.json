@@ -1,0 +1,6 @@
+{
+  "address": "127.0.0.1:8080",
+  "tries": 3,
+  "interval": "300ms",
+  "timeout": "3s"
+}

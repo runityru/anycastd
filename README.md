@@ -649,10 +649,11 @@ checks:
     spec: { ... }  # checker-specific, documented below
 ```
 
-Checks that take `tries`, `interval` and `timeout` (all required) retry the
-probe up to `tries` times, waiting `interval` between attempts, and fail only
-if no attempt succeeds. `interval` and `timeout` are Go durations (`100ms`,
-`3s`, ...).
+Most checks that take `tries`, `interval` and `timeout` (all required) retry
+the probe up to `tries` times, waiting `interval` between attempts, and fail
+only if no attempt succeeds. `icmp_ping` is the exception: it sends `tries`
+pings and fails if **any** of them is lost. `interval` and `timeout` are Go
+durations (`100ms`, `3s`, ...).
 
 #### assigned_address
 
@@ -718,13 +719,17 @@ Sends an HTTP request and expects a `2xx` response.
 
 #### icmp_ping
 
-Pings a host and fails on packet loss. Exposes RTT/loss metrics, see
+Sends `tries` ICMP echo requests, `interval` apart, and fails if any packet is
+lost (unlike the other checks, it does not retry until one attempt succeeds).
+Exposes RTT/loss metrics, see
 [icmp_ping metrics](#icmp_ping-check).
 
 | Field | Required | Description |
 | ----- | -------- | ----------- |
 | `static.host` | yes | Host name or IP to ping |
-| `tries`, `interval`, `timeout` | yes | Retry parameters |
+| `tries` | yes | Number of pings sent |
+| `interval` | yes | Delay between two pings |
+| `timeout` | yes | Overall timeout of the ping run |
 
 ```yaml
 - kind: icmp_ping
@@ -873,7 +878,7 @@ announcer:
 
 Operators should be aware of the following security considerations:
 
-* **GoBGP v4** (pinned `v4.11.0`) is **not** affected by
+* **GoBGP v4** (pinned `v4.12.0`) is **not** affected by
   [CVE-2026-30405](https://github.com/osrg/gobgp/security/advisories/GHSA-4p9m-8gc4-rw2h)
   / [GO-2026-4736](https://vuln.go.dev/). The fix landed in v4.4.0
   (commits `f12b8fb`, `583080a`) and is present in the pinned version.
@@ -897,7 +902,7 @@ Operators should be aware of the following security considerations:
 * Note: `govulncheck` may report `Fixed in: N/A` for **both** engines. This is
   an artifact of the Go vulnerability database entry `GO-2026-4736` (affected
   range declared with no `fixed` event) and does **not** mean the v4 fix is
-  missing — the v4.11.0 source contains both patches.
+  missing — the v4.12.0 source contains both patches.
 
 ## Metrics
 

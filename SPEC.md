@@ -728,7 +728,7 @@ The security posture is **honest and limited by design**:
 * `go 1.27.2`
 * Key dependencies:
   * `github.com/osrg/gobgp/v3 v3.37.0`
-  * `github.com/osrg/gobgp/v4 v4.11.0`
+  * `github.com/osrg/gobgp/v4 v4.12.0`
   * `github.com/prometheus/client_golang v1.25.0`
   * `github.com/sirupsen/logrus v1.10.2`
   * `github.com/kelseyhightower/envconfig v1.4.0`

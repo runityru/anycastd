@@ -68,6 +68,7 @@ func driverSpec(a config.Announcer) announcer.DriverSpec {
 type spec struct {
 	ConfigPath string    `envconfig:"CONFIG_PATH" default:"/config.yaml"`
 	LogLevel   log.Level `envconfig:"LOG_LEVEL" default:"WARN"`
+	LogFormat  string    `envconfig:"LOG_FORMAT" default:"text"`
 }
 
 func main() {
@@ -84,8 +85,10 @@ func main() {
 
 	log.SetLevel(s.LogLevel)
 
-	lf := new(log.TextFormatter)
-	lf.FullTimestamp = true
+	lf, err := newLogFormatter(s.LogFormat)
+	if err != nil {
+		panic(err)
+	}
 	log.SetFormatter(lf)
 
 	log.Infof("Initializing anycastd (%s @ %s) ...", appVersion, buildTimestamp)

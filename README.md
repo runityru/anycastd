@@ -3,6 +3,7 @@
 [![Verify](https://github.com/runityru/anycastd/actions/workflows/verify.yml/badge.svg?branch=master)](https://github.com/runityru/anycastd/actions/workflows/verify.yml)
 [![Go Report Card](https://goreportcard.com/badge/github.com/runityru/anycastd)](https://goreportcard.com/report/github.com/runityru/anycastd)
 [![Go Reference](https://pkg.go.dev/badge/github.com/runityru/anycastd.svg)](https://pkg.go.dev/github.com/runityru/anycastd)
+[![Latest release](https://img.shields.io/github/v/release/runityru/anycastd)](https://github.com/runityru/anycastd/releases/latest)
 [![Container image](https://img.shields.io/badge/ghcr.io-runityru%2Fanycastd-blue?logo=docker)](https://github.com/runityru/anycastd/pkgs/container/anycastd)
 
 anycastd is aimed to bring new age approaches to classic applications by allowing
@@ -154,7 +155,7 @@ sequenceDiagram
             A->>B: DeletePath(prefix) per route
             B->>R: BGP UPDATE (withdraw)
         else streak below threshold
-            T-->>S: hold (no change)
+            T-->>S: none (no transition)
         end
     end
 ```
@@ -164,16 +165,20 @@ The announced state as seen from the service can be summarised as:
 ```mermaid
 stateDiagram-v2
     [*] --> Withdrawn
-    Withdrawn --> Announced: announce_threshold consecutive healthy ticks
+    Withdrawn --> Announced: announce_threshold consecutive healthy ticks (immediately on cold start)
     Announced --> Withdrawn: denounce_threshold consecutive failing ticks
     Announced --> Announced: healthy tick or failing streak below threshold
     Withdrawn --> Withdrawn: failing tick or healthy streak below threshold
 ```
 
-On a cold start a healthy service is announced on its first tick (with the
-default thresholds of `1`). On shutdown (`SIGINT`/`SIGTERM`) or a fatal BGP
-engine error the process stops, which tears down the BGP sessions so peers drop
-the routes.
+On a cold start a healthy service is announced on its first tick (one
+`check_interval` after start) **whatever the `announce_threshold`**: the
+threshold only gates re-announcement after a failing tick. On shutdown
+(`SIGINT`/`SIGTERM`) or a fatal BGP engine error, anycastd first withdraws all
+prefixes (an explicit BGP UPDATE withdrawal), then stops the BGP engine, which
+closes the sessions (and BFD on GoBGP v4). Each step is bounded by a 10 s
+timeout, so peers drop the routes right away instead of waiting for a session
+timeout.
 
 ## Quick start
 
@@ -259,6 +264,19 @@ the routes.
 
      ```sh
      docker pull ghcr.io/runityru/anycastd:latest
+     ```
+
+   * **Pre-built binary** of the
+     [latest release](https://github.com/runityru/anycastd/releases/latest)
+     (Linux `amd64` / `arm64`, statically linked). Download the binary matching
+     your architecture from the release assets, make it executable and check it
+     against the published
+     [`checksums.txt`](https://github.com/runityru/anycastd/releases/latest/download/checksums.txt)
+     (SHA-256):
+
+     ```sh
+     sha256sum --ignore-missing -c checksums.txt
+     chmod +x anycastd*
      ```
 
    * **Build from source** (Go `1.27.2`, see `go.mod`):
@@ -347,7 +365,7 @@ for the same data structure are supported. Example:
 ```yaml
 ---
 announcer:
-  engine: gobgpv3 # BGP engine: "gobgpv3" or "gobgpv4"
+  engine: gobgpv4 # BGP engine: "gobgpv3" or "gobgpv4" (bfd below requires gobgpv4)
   router_id: 10.3.3.3
   local_address: 10.0.0.1
   local_address6: 2001:db8::1
@@ -556,8 +574,9 @@ set the peer's `local_address` (IPv4) / `local_address6` (IPv6) explicitly.
 
 **Units**: configuration values are durations expressed in milliseconds (e.g.
 `300ms`); on the wire and in the GoBGP API BFD uses **microseconds**
-(RFC 5880). Local detection time = `min_rx_interval × multiplier`
-(300ms × 3 ≈ 900ms failover).
+(RFC 5880). The local detection time is roughly `min_rx_interval × multiplier`
+(300ms × 3 ≈ 900ms failover); the exact value negotiated with the peer also
+depends on the peer's own timers (RFC 5880).
 
 **Behavior on BFD-down**: GoBGP performs a hard reset of the peer whose BFD
 session went down. The prefix is simply not delivered to that peer; all other
@@ -582,7 +601,7 @@ withdraw.
 | `check_interval` | yes | - | Time between two rounds of checks |
 | `checks` | yes | - | List of `{kind, spec, group?}`, see [Available checks](#available-checks) |
 | `strategy` | no | `at_least_one` | How check results are combined |
-| `strategy_options` | no | - | Strategy parameters (e.g. `{"n": 0.5}`) |
+| `strategy_options` | only for `at_least_n_percentage` | - | Strategy parameters (e.g. `{"n": 0.5}`); ignored by the other strategies |
 | `announce_threshold` | no | `1` | Consecutive healthy ticks before announcing |
 | `denounce_threshold` | no | `1` | Consecutive failing ticks before withdrawing |
 
@@ -653,8 +672,9 @@ For now the following checks are available:
   [`anycastd_check_duration_seconds{service,check}`](#checks). It tells you how
   long a check takes (a slow check is often the first sign of trouble), but not
   by itself whether it passed: the overall result is
-  [`anycastd_service_up`](#service), and the failing check is visible in the
-  logs (`LOG_LEVEL=INFO`).
+  [`anycastd_service_up`](#service), and the failing check is logged at
+  `WARN` (the default log level). The `check` label is the check **kind**, so
+  two checks of the same kind in one service share a series.
 * **Specific metrics (`icmp_ping`, `ntpq`, `tls_certificate`).** These three
   checks measure a **continuous value** that is worth graphing and alerting on
   *before* it makes the check fail, so they export it on top of the pass/fail
@@ -774,7 +794,10 @@ Exposes RTT/loss metrics, see
 
 Compares the local clock with a remote NTP server, sending from `src_addr`.
 A verified offset above `offset_threshold` fails the check; an unverified or
-missing reply does **not** (only a verified failure withdraws the route).
+missing reply does **not** (only a verified failure withdraws the route): it
+stops the retries, logs a warning and increments
+`anycastd_check_ntp_unverified_total`. This is why `ntpq` does not follow the
+generic "retry until success" rule.
 Exposes offset/RTT metrics, see [ntpq metrics](#ntpq-check).
 
 | Field | Required | Description |
@@ -802,7 +825,7 @@ Performs a TFTP read request (RRQ), e.g. for a PXE boot server.
 | Field | Required | Description |
 | ----- | -------- | ----------- |
 | `url` | yes | `tftp://host:port/file` to fetch |
-| `expected_sha256` | no | 64-character hex digest the downloaded file must match |
+| `expected_sha256` | no | 64-character **lowercase** hex digest the downloaded file must match |
 | `tries`, `interval`, `timeout` | yes | Retry parameters |
 
 ```yaml
@@ -821,13 +844,13 @@ Validates a TLS certificate and exposes its remaining validity, see
 
 | Field | Required | Description |
 | ----- | -------- | ----------- |
-| `local.path` | one of `local` / `remote` | Path to a certificate file on disk |
-| `remote.host` | one of `local` / `remote` | `host:port` of a TLS server to inspect |
-| `remote.insecure` | no | Skip chain verification of the remote server |
-| `common_name` | no | Expected certificate common name |
-| `dns_names` | no | DNS names the certificate must cover |
-| `ip_addresses` | no | IP addresses the certificate must cover |
-| `issuer` | no | Expected issuer |
+| `local.path` | `local` or `remote` (at least one; if both are set, `local` is used and `remote` ignored) | Path to a certificate file on disk |
+| `remote.host` | see above | `host:port` of a TLS server to inspect |
+| `remote.insecure` | no | Skip TLS verification of the remote server (anycastd still checks the expiry) |
+| `common_name` | no | Expected subject common name (CN) |
+| `dns_names` | no | DNS names the certificate must contain (exact match, no wildcard expansion) |
+| `ip_addresses` | no | IP addresses the certificate must contain (compared in canonical text form) |
+| `issuer` | no | Expected issuer common name (CN). An expired certificate always fails the check |
 
 ```yaml
 - kind: tls_certificate
@@ -846,8 +869,9 @@ flapping (repeated UPDATEs, and on the wire a route that flickers). Per-service
 `announce_threshold` / `denounce_threshold` implement **anti-flap hysteresis**:
 
 * the service is announced only after `announce_threshold` **consecutive**
-  healthy ticks, and withdrawn only after `denounce_threshold` **consecutive**
-  failing ticks;
+  healthy ticks (except on a cold start, where a healthy service is announced
+  on its first tick), and withdrawn only after `denounce_threshold`
+  **consecutive** failing ticks;
 * a streak resets when the sign flips (one healthy tick cancels the failing
   streak and vice versa);
 * both default to `1` (immediate, the legacy behaviour); a zero value in the
@@ -881,8 +905,8 @@ announced state while a streak is below its threshold.
 
 | Field | Required | Description |
 | ----- | -------- | ----------- |
-| `enabled` | yes | Start the Prometheus HTTP server and the GoBGP metrics poller |
-| `address` | yes | `host:port` to listen on; metrics are served on `/metrics` |
+| `enabled` | yes | Start the Prometheus HTTP server and the GoBGP metrics poller. Must currently be `true`: `false` (or omitting it) fails config validation |
+| `address` | yes | `host:port` to listen on; metrics are served on `/metrics`. Required even if `enabled` were `false` |
 
 Example:
 
@@ -997,7 +1021,7 @@ Some checkers provide their own metrics in addition to the common check metrics:
 
 | Metric name                             | Labels      | Type  | Description                                  |
 | --------------------------------------- | ----------- | ----- | -------------------------------------------- |
-| anycastd_certificate_expires_in_seconds | check, path | gauge | Time the certificate expires in (in seconds) |
+| anycastd_certificate_expires_in_seconds | check, path | gauge | Seconds since the certificate `NotAfter`: **negative while valid** (minus the remaining time), positive once expired. `path` is empty for `remote` checks |
 
 #### icmp_ping check
 
@@ -1072,11 +1096,11 @@ Route counters are summed across all address families of the peer.
 | anycastd_gobgp_peer_bfd_packets_transmitted | router_id, peer | gauge | Number of BFD packets transmitted (monotonic; present only when BFD is enabled, GoBGP v4) |
 | anycastd_gobgp_peer_bfd_remote_diagnostic_code | router_id, peer | gauge | Remote BFD diagnostic code (RFC 5880; present only when BFD is enabled, GoBGP v4) |
 | anycastd_gobgp_peer_bfd_remote_state | router_id, peer | gauge | Remote BFD session state of the peer 0=down, 1=up (present only when BFD is enabled, GoBGP v4) |
-| anycastd_gobgp_peer_bfd_state | router_id, peer | gauge | BFD session state of the peer 0=down, 1=up (via GoBGP ListBfdPeer) |
+| anycastd_gobgp_peer_bfd_state | router_id, peer | gauge | BFD session state of the peer 0=down, 1=up (present only when BFD is enabled, GoBGP v4) |
 
-Only `anycastd_gobgp_peer_bfd_state` is always exposed; the other `peer_bfd_*`
-series are present **only when BFD is enabled** for a peer (GoBGP v4). See
-[BFD](#bfd) for the configuration.
+All `peer_bfd_*` series, including `anycastd_gobgp_peer_bfd_state`, are present
+**only for peers with BFD enabled** (GoBGP v4). See [BFD](#bfd) for the
+configuration.
 
 #### BGP messages
 

@@ -114,7 +114,9 @@ adding/removing targets.
 * The metrics endpoint has **no TLS/auth** and is served by an `http.Server`
   with explicit timeouts (`ReadHeaderTimeout: 10s`, `ReadTimeout: 10s`,
   `WriteTimeout: 30s`, `IdleTimeout: 120s`), not `http.ListenAndServe(addr, nil)`.
-* GoBGP is started with `ListenPort: -1` (no external gRPC listener).
+* GoBGP is started with `ListenPort: -1` (no incoming BGP listener, sessions
+  are outbound-only). anycastd starts no gRPC server: GoBGP is driven
+  in-process.
 * The container runs as non-root `USER 65534:65534` in the Dockerfile.
 * CI runs security linters (`gosec`, `govulncheck`) as non-failing steps. If you
   add auth, TLS, timeouts, or security tooling, document it in `SPEC.md`.

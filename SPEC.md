@@ -113,8 +113,9 @@ Control flow per node: `checkers` → `service` (strategy + hysteresis) →
 
 ### 3.1 Environment variables
 
-The process is configured exclusively via environment variables through
-`kelseyhightower/envconfig`. There are **no command-line flags**.
+The process itself is configured via two environment variables, read through
+`kelseyhightower/envconfig`; everything else comes from the configuration file
+(see §3.2). There are **no command-line flags**.
 
 | Variable      | Type        | Default        | Description                       |
 | ------------- | ----------- | -------------- | --------------------------------- |
@@ -135,7 +136,7 @@ Top-level structure:
 
 ```yaml
 announcer:
-  engine: gobgpv3 # required, "gobgpv3" or "gobgpv4"; no default
+  engine: gobgpv4 # required, "gobgpv3" or "gobgpv4"; no default (bfd requires gobgpv4)
   router_id: 10.3.3.3 # required, IPv4
   local_address: 10.0.0.1 # optional, IPv4
   local_address6: 2001:db8::1 # optional, IPv6
@@ -248,8 +249,16 @@ multihop peers at the same time.
 
 **Units.** In configuration, `min_tx_interval` / `min_rx_interval` are Go
 durations expressed in **milliseconds** (e.g. `300ms`). On the wire and in the
-GoBGP API, BFD uses **microseconds** per RFC 5880. Local detection time is
-`min_rx_interval × multiplier` (e.g. 300ms × 3 ≈ 900ms failover).
+GoBGP API, BFD uses **microseconds** per RFC 5880. The local detection time is
+roughly `min_rx_interval × multiplier` (e.g. 300ms × 3 ≈ 900ms failover); the
+exact value negotiated with the peer also depends on the peer's own timers
+(RFC 5880).
+
+**Validation scope:** the range/floor checks above apply **only when
+`enabled: true`**; a disabled `bfd` block accepts any values. `min_tx_interval`
+and `min_rx_interval` also have a **maximum of 4294967295 µs (~71.6 minutes)**,
+which guarantees that the conversion to the GoBGP `uint32` microsecond field is
+safe.
 
 ### 3.5 `service`
 
@@ -258,7 +267,7 @@ GoBGP API, BFD uses **microseconds** per RFC 5880. Local detection time is
 | `name`               | `string`        | yes      | Service name (used in metrics labels)                                                         |
 | `check_interval`     | `time.Duration` | yes      | Interval between check rounds                                                                 |
 | `strategy`           | `string`        | no       | One of `all`, `at_least_one`, `all_in_group`, `at_least_n_percentage`; default `at_least_one` |
-| `strategy_options`   | JSON blob       | no       | Consumed by strategies that need parameters (e.g. `n` for `at_least_n_percentage`)            |
+| `strategy_options`   | JSON blob       | only for `at_least_n_percentage` | Parameters of the strategy (`n` for `at_least_n_percentage`); ignored by the others. Missing options for `at_least_n_percentage` abort startup (JSON decode error) |
 | `announce_threshold` | `int`           | no       | Announce after N consecutive healthy ticks; default `1` (immediate); `>= 1`                   |
 | `denounce_threshold` | `int`           | no       | Denounce after M consecutive failing ticks; default `1` (immediate); `>= 1`                   |
 | `checks`             | `[]Check`       | yes      | At least one check                                                                            |
@@ -309,6 +318,12 @@ _service is down_):
 | `enabled` | `bool`   | yes      | Whether to start the metrics HTTP server and GoBGP metrics poller |
 | `address` | `string` | yes      | `host:port` for the Prometheus `/metrics` endpoint                |
 
+**Current validation behaviour:** both fields use `validation.Required`, and the
+ozzo validator treats `false` as blank. The whole `metrics` block is therefore
+mandatory, `address` is required even when metrics are off, and `enabled: false`
+(or omitting it) is rejected as "cannot be blank". In practice metrics are
+always enabled through the configuration file.
+
 ## 4. Data Flows
 
 ### 4.1 Startup (cmd/anycastd/main.go)
@@ -316,38 +331,64 @@ _service is down_):
 1. Register a signal context for `SIGINT` / `SIGTERM`.
 2. Read `CONFIG_PATH` / `LOG_LEVEL` via `envconfig.MustProcess`.
 3. Load and validate the configuration (`config.NewFromFile`).
-4. **Engine selector:** `cfg.Announcer.Engine` selects the GoBGP backend —
+4. Configure logrus (level + `TextFormatter{FullTimestamp: true}`), right after
+   the configuration is loaded and before any driver is built.
+5. Create a cancellable `runCtx` (child of the signal context) and an `errgroup`
+   on top of it. `runCtx` drives the service loops and the GoBGP metrics poller
+   and is cancelled first in `shutdown()` so those loops stop before any prefix
+   is withdrawn.
+6. Build the engine-agnostic `announcer.DriverSpec` with
+   `driverSpec(cfg.Announcer)` (resolves each peer's local address through
+   `LocalAddressFor`).
+7. **Engine selector:** `cfg.Announcer.Engine` selects the GoBGP backend —
    `gobgpv3` or `gobgpv4`. `newGoBGPDriver(engine, spec, *log.Logger)` returns
    the matching driver or aborts on an unknown engine. Config validation already
    restricts the selector to those two values, so the check is defense-in-depth.
-5. Configure logrus (level + `TextFormatter{FullTimestamp: true}`).
-6. Create an `errgroup` with the signal context.
-7. Create the selected driver via `newGoBGPDriver` and run `driver.Serve()` on
-   its **own goroutine, outside the cancellable errgroup** (both engines'
-   `Serve()` loops block and do not return until the server is stopped, so they
-   must not be in the group that must finish during shutdown). `Serve` is
-   terminated by `driver.Stop()` in `shutdown()`; a non-nil `Serve` error is a
-   fatal trigger that stops the process so the prefixes are withdrawn.
-8. `driver.Start(ctx, spec)` — starts the global instance with the configured
-   `RouterId`, `Asn`, and `ListenPort: -1` (the embedded gRPC server does not
-   listen on an external port), registers peer-state logging, and applies each
-   configured peer.
-9. For each service:
-   * build checkers from the registry,
-   * create an `announcer.New` with the driver (a `BGPServer`) and the
-     configured routes,
-   * resolve the strategy,
-   * create and run a `service.New(...)` in the errgroup.
-10. If metrics are enabled:
+8. Run `driver.Serve()` on its **own goroutine, outside the cancellable
+   errgroup** (both engines' `Serve()` loops block and do not return until the
+   server is stopped, so they must not be in the group that must finish during
+   shutdown). `Serve` is terminated by `driver.Stop()` in `shutdown()`; a
+   non-nil `Serve` error is a fatal trigger that stops the process so the
+   prefixes are withdrawn.
+9. `driver.Start(ctx, spec)` — starts the global instance with the configured
+   `RouterId`, `Asn`, and `ListenPort: -1` (GoBGP does not listen for incoming
+   BGP connections: sessions are outbound-only; anycastd starts no gRPC
+   server), registers peer-state logging, and applies each configured peer.
+10. Create the core service metrics (`service.NewMetrics(appVersion)`), then
+    build **all** services first (`buildServices`): for each service, build the
+    checkers from the registry, create an `announcer.New` with the driver (a
+    `BGPServer`) and the configured routes, and resolve the strategy. Building
+    has no side effects; only afterwards is each `service.New(...)` started
+    with `g.Go(svc.Run)`.
+11. If metrics are enabled:
     * build an `http.Server` with explicit timeouts (`ReadHeaderTimeout: 10s`,
-      `ReadTimeout: 10s`, `WriteTimeout: 30s`, `IdleTimeout: 120s`) serving
-      the Prometheus handler, run via `ListenAndServe` on its own goroutine
-      (shut down explicitly during shutdown),
+      `ReadTimeout: 10s`, `WriteTimeout: 30s`, `IdleTimeout: 120s`) whose mux
+      serves the Prometheus handler on `/metrics` only, run via
+      `ListenAndServe` on its own goroutine (shut down explicitly during
+      shutdown),
+    * on GoBGP v4, register the driver's FSM-timings collector,
     * create and run `announcer.NewMetricsRepository(driver, ...)` (GoBGP
       metrics poller, reading peer state through the driver's `PeerStateSource`).
-11. Run `g.Wait()` on its own goroutine; on a non-nil error treat it as a
+12. Run `g.Wait()` on its own goroutine; on a non-nil error treat it as a
     shutdown trigger. The main flow then blocks on the root context until a
     termination signal arrives, at which point `shutdown()` runs.
+
+### 4.1.1 Shutdown (cmd/anycastd/shutdown.go)
+
+`shutdown()` tears down in a fixed order that is critical for anycast traffic.
+Every blocking step is bounded by `shutdownTimeout` (10 s) and uses a fresh
+context derived from `context.Background()`, never the already-cancelled signal
+context:
+
+1. `cancelRun()` stops the health-check loops and the metrics poller, and the
+   errgroup is awaited, so nothing can re-announce a prefix after it has been
+   withdrawn. If the loops do not exit within the timeout (or exit with an
+   error) a warning is logged and shutdown **continues**; it never aborts.
+2. Every announcer `Denounce`s its prefixes over the still-established BGP
+   sessions (immediate UPDATE withdrawal via `DeletePath`).
+3. The metrics HTTP server is shut down.
+4. `driver.Stop()` stops the BGP engine, closing the peer sessions and, on
+   GoBGP v4, tearing down BFD.
 
 ### 4.2 Announce / denounce lifecycle (service)
 
@@ -362,8 +403,10 @@ The `service.Service.Run` loop ticks every `check_interval` and runs one
 3. Record `anycastd_service_up{service}` as `1`/`0` — this reflects the **raw**
    strategy result every tick, regardless of anti-flap thresholds.
 4. Feed `serviceDown` to the attempt tracker (`service.AttemptTracker`). It
-   tracks consecutive healthy/failing streaks and returns one of `hold`,
-   `announce`, or `denounce`:
+   tracks consecutive healthy/failing streaks and returns one of `none`,
+   `announce`, or `denounce` (once a streak is at or above its threshold, the
+   decision is repeated on **every** tick; the `announced` flag in step 5 makes
+   the side effect idempotent and gives retry on failure):
    * `announce` only after `announce_threshold` consecutive healthy ticks;
    * `denounce` only after `denounce_threshold` consecutive failing ticks;
    * a streak resets when the sign flips; on cold start a healthy service
@@ -397,8 +440,9 @@ briefly over-report announced if peer listing fails.
 
 `announcer.Announce(ctx)` iterates over all configured prefixes and calls
 `BGPServer.AddPath(ctx, prefix)` for each. `Denounce` does the same with
-`DeletePath`. The underlying adapter (`gobgpv3`) builds a GoBGP v3 `api.Path`
-for each prefix and calls the GoBGP server's `AddPath` / `DeletePath`.
+`DeletePath`. The engine's adapter (`gobgpv3` or `gobgpv4`) builds the
+engine-native path for each prefix and calls the GoBGP server's `AddPath` /
+`DeletePath` (see §5 and §5.1).
 
 ## 5. BGP Behavior (gobgpv3 driver)
 
@@ -490,9 +534,11 @@ are present only when BFD is enabled for the peer.
   has a valid local address at `AddPeer` time, so operators enabling BFD should
   set the peer's `local_address` (IPv4) / `local_address6` (IPv6) explicitly.
 * **Units**: config uses milliseconds (`300ms`); GoBGP/the wire use microseconds
-  per RFC 5880. Local detection time = `min_rx_interval × multiplier`.
-* **Root is not required**: BFD uses UDP ports `3784` (single-hop) / `4784`
-  (multihop), both `> 1024`, and the container runs as non-root `USER 65534`.
+  per RFC 5880. Local detection time is roughly `min_rx_interval × multiplier`.
+* **Root is not required**: BFD sends to UDP port `3784` by default (for all
+  peers; set `announcer.bfd.port: 4784` explicitly for RFC 5883 multihop peers)
+  and GoBGP listens on both `3784` and `4784`; both are `> 1024`, and the
+  container runs as non-root `USER 65534`.
   BFD must be enabled on **both** sides to come up.
 
 ## 6. Checkers
@@ -527,7 +573,8 @@ The seven built-in checkers are:
 
 ### `tls_certificate` spec
 
-* `local: {path}` or `remote: {host, insecure}` — exactly one is required.
+* `local: {path}` or `remote: {host, insecure}` — at least one is required;
+  if both are set, `local` is used and `remote` is ignored.
 * `common_name`, `dns_names`, `ip_addresses`, `issuer` — optional expectations
   checked against the server certificate.
 
@@ -659,7 +706,7 @@ exposed under the `anycastd` namespace.
 
 | Metric                                    | Type  | Labels          | Description                           |
 | ----------------------------------------- | ----- | --------------- | ------------------------------------- |
-| `anycastd_certificate_expires_in_seconds` | gauge | `check`, `path` | Seconds until the certificate expires |
+| `anycastd_certificate_expires_in_seconds` | gauge | `check`, `path` | Seconds since the certificate `NotAfter`: **negative while valid** (minus the remaining time), positive once expired; `path` is empty for `remote` checks |
 
 **`icmp_ping`:**
 
@@ -694,10 +741,10 @@ The security posture is **honest and limited by design**:
   GoBGP and does not enable anything. BGP sessions are unauthenticated; secure
   the control plane at the network layer (e.g. ACLs / isolated network).
 * **BFD is not authenticated either.** Like BGP, BFD sessions carry no
-  authentication. BFD uses UDP `3784` (single-hop) / `4784` (multihop) in both
-  directions plus ephemeral ports `49152–65535`. No root is required (ports
-  are `> 1024`, container runs as non-root); BFD must be enabled on both sides
-  to come up.
+  authentication. BFD uses UDP `3784` (default destination port; `4784` if
+  configured for multihop) in both directions plus ephemeral ports
+  `49152–65535`. No root is required (ports are `> 1024`, container runs as
+  non-root); BFD must be enabled on both sides to come up.
 * **TLS exists only as a health check** (`tls_certificate`), not as transport
   security for the daemon's own endpoints. Note that `tls_certificate` accepts
   `remote.insecure: true`, which **disables server-certificate verification**
@@ -709,9 +756,10 @@ The security posture is **honest and limited by design**:
   authentication**. Bind it to a loopback or protected interface.
 * **Configuration contains no secrets.** Only `CONFIG_PATH` and `LOG_LEVEL`
   are read from the environment; the config file holds no credentials.
-* **No external gRPC listener.** GoBGP is started with `ListenPort: -1`, so the
-  embedded gRPC server does not listen on an external port; anycastd drives it
-  in-process.
+* **No gRPC server, no incoming BGP listener.** anycastd starts no gRPC
+  server (GoBGP is driven in-process) and starts GoBGP with `ListenPort: -1`,
+  so it does not listen for incoming BGP connections on TCP/179: sessions are
+  outbound-only.
 * **Container runs as non-root.** The `Dockerfile` sets `USER 65534:65534`
   (nobody), so the process does not run as root inside the scratch container.
 * **CI runs security linters as non-failing steps.** The `verify` / `release`
@@ -740,7 +788,8 @@ The security posture is **honest and limited by design**:
 ### 9.2 Build / test commands
 
 ```sh
-make build             # build the binary
+make build             # GoReleaser build (snapshot by default; SNAPSHOT=false for a release)
+make container-image   # multi-arch image from the dist/ binaries (run make build first)
 make test              # run all unit tests
 make lint              # golangci-lint + gosec + govulncheck + arch checks
 ```
@@ -761,25 +810,32 @@ mcp-netbox); CI invokes the same Makefile targets.
 
 * Multi-arch build: `amd64` and `arm64`.
 * Build stage from `alpine:3.24.1` to fetch `ca-certificates`.
-* Final image is `scratch`; only `/etc/ssl/cert.pem` and the static binary
-  `/anycastd` are copied in.
+* Final image is `scratch`; only `/etc/ssl/cert.pem`, `/etc/passwd` (the
+  `nobody` entry) and the static binary `/anycastd` are copied in. The Go binary
+  is not built in the Dockerfile: it copies the `anycastd-linux-${TARGETARCH}`
+  binaries produced by `make build` / `make container-image`.
 * `ENTRYPOINT ["/anycastd"]`; runs as non-root `USER 65534:65534`.
-* OCI labels are set (e.g. `org.opencontainers.image.*`) from git metadata.
+* Three static OCI labels are set (source, description, licenses).
 
 ### 9.5 CI/CD workflows
 
-* **`verify.yml`** — on push to `master` and on pull requests: hadolint,
-  markdownlint, golangci-lint, gosec, govulncheck (Go `1.27.x`, protoc `23.x`),
-  unit tests (`make test`), a goreleaser `build --snapshot`, and a Docker build
-  (`push: false`, platforms `amd64` + `arm64`).
+* **`verify.yml`** (workflow `verify`) — on push to `master` and on pull
+  requests: `hadolint`, `markdownlint`, `lint` (`make lint-golangci arch`:
+  golangci-lint + go-arch-lint, gating), `security`
+  (`make lint-gosec lint-vuln`, `continue-on-error`, so non-gating),
+  `unittests` (`make test`) and `build` (`make build`, a GoReleaser snapshot,
+  then `make container-image` without push, platforms `amd64` + `arm64`).
+  Go `1.27.x`.
 * **`master.yml`** — on every push to `master`: builds and **publishes** the
   multi-arch image to GHCR (`ghcr.io/runityru/anycastd`) tagged
   `master-<sha>`, `master-<timestamp>`, and `master-<sha>-<timestamp>`.
 * **`release.yml`** — on tags `v*`: the same checks (hadolint, markdownlint,
-  golangci-lint, unit tests + `go build -v ./...`), then goreleaser
-  `release --clean`, and a multi-arch Docker build **pushed** to GHCR
-  (`ghcr.io/runityru/anycastd` tagged `latest`, the git tag, and the tag +
-  timestamp). Uses `actions/setup-go` v5 and `$GITHUB_OUTPUT` for step outputs.
+  lint, non-gating security, unit tests), then (needing all but `security`)
+  `make build SNAPSHOT=false` (GoReleaser release) and
+  `make container-image push=true`, which **pushes** the multi-arch image to
+  GHCR (`ghcr.io/runityru/anycastd`) tagged `latest`, `<version>` (the tag
+  without the leading `v`), `<version>-<timestamp>`, `<version>-<sha>` and
+  `<version>-<sha>-<timestamp>`.
 
 ## 10. Testing Approach
 

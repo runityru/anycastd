@@ -608,13 +608,36 @@ For now the following checks are available:
 
 | Kind | Purpose | Metrics |
 | ---- | ------- | ------- |
-| [`assigned_address`](#assigned_address) | Ensures the IPv4 address is assigned on this host (optionally on a given interface) | - |
-| [`dns_lookup`](#dns_lookup) | Performs a DNS lookup against a resolver | - |
-| [`http_2xx`](#http_2xx) | Performs an HTTP request and expects a 2xx code | - |
-| [`icmp_ping`](#icmp_ping) | Pings a host | [yes](#icmp_ping-check) |
-| [`ntpq`](#ntpq) | Checks the local clock offset against a remote NTP server | [yes](#ntpq-check) |
-| [`tftp_rrq`](#tftp_rrq) | Performs a TFTP read request (optionally verifying a SHA-256) | - |
-| [`tls_certificate`](#tls_certificate) | Validates a TLS certificate and exposes its expiry | [yes](#tls_certificate-check) |
+| [`assigned_address`](#assigned_address) | Ensures the IPv4 address is assigned on this host (optionally on a given interface) | common only: [`anycastd_check_duration_seconds`](#checks) |
+| [`dns_lookup`](#dns_lookup) | Performs a DNS lookup against a resolver | common only: [`anycastd_check_duration_seconds`](#checks) |
+| [`http_2xx`](#http_2xx) | Performs an HTTP request and expects a 2xx code | common only: [`anycastd_check_duration_seconds`](#checks) |
+| [`icmp_ping`](#icmp_ping) | Pings a host | common: [`anycastd_check_duration_seconds`](#checks)<br/>specific: [RTT, loss, packet counters](#icmp_ping-check) |
+| [`ntpq`](#ntpq) | Checks the local clock offset against a remote NTP server | common: [`anycastd_check_duration_seconds`](#checks)<br/>specific: [clock offset, NTP RTT](#ntpq-check) |
+| [`tftp_rrq`](#tftp_rrq) | Performs a TFTP read request (optionally verifying a SHA-256) | common only: [`anycastd_check_duration_seconds`](#checks) |
+| [`tls_certificate`](#tls_certificate) | Validates a TLS certificate and exposes its expiry | common: [`anycastd_check_duration_seconds`](#checks)<br/>specific: [time before expiry](#tls_certificate-check) |
+
+**About the Metrics column**
+
+* **Common metric (all checks).** Every check, whatever its kind, is timed by
+  the service loop and reported in
+  [`anycastd_check_duration_seconds{service,check}`](#checks). It tells you how
+  long a check takes (a slow check is often the first sign of trouble), but not
+  by itself whether it passed: the overall result is
+  [`anycastd_service_up`](#service), and the failing check is visible in the
+  logs (`LOG_LEVEL=INFO`).
+* **Specific metrics (`icmp_ping`, `ntpq`, `tls_certificate`).** These three
+  checks measure a **continuous value** that is worth graphing and alerting on
+  *before* it makes the check fail, so they export it on top of the pass/fail
+  result:
+  * `icmp_ping`: round-trip time, packet loss and packet counters, to spot a
+    degrading link before packets are lost for good;
+  * `ntpq`: clock offset and NTP round-trip time, to see the drift growing
+    towards `offset_threshold`;
+  * `tls_certificate`: time left before expiry, to renew the certificate well
+    before the check starts failing.
+* **Checks without specific metrics** (`assigned_address`, `dns_lookup`,
+  `http_2xx`, `tftp_rrq`) are essentially pass/fail probes: there is no
+  natural value to expose beyond their duration.
 
 Every check is configured as an entry of a service's `checks` list:
 

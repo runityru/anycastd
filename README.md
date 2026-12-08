@@ -232,6 +232,24 @@ the routes.
 > The router side must accept the BGP session and ECMP the prefix across the
 > nodes; anycastd only controls the announce/withdraw side.
 
+## Available checks
+
+Check (implemented via Checker interface) is core concept in anycastd, allows
+writing well-tested piece of code to enable or disable announce. In anycastd
+most of checks could be written without any shell invocations i.e. in pure Go
+which is a preferable way. That's why there's no exec command check ;)
+
+For now the following checks are available:
+
+* assigned_address - ensures the address is assigned on interface
+* dns_lookup - performs DNS lookup
+* http_2xx - performs HTTP check and expects 2xx code
+* icmp_ping - performs ICMP ping to the specified host
+* tftp_rrq - performs TFTP GET request to specified URL
+* ntpq - checks local clock offset against remote NTP server from specific addr
+* tls_certificate - performs TLS certificate validation & provide expiration
+  date via metrics
+
 ## Configuration
 
 anycastd aims to follow [12factor](https://12factor.net) principles however
@@ -497,24 +515,6 @@ considerations:
   an artifact of the Go vulnerability database entry `GO-2026-4736` (affected
   range declared with no `fixed` event) and does **not** mean the v4 fix is
   missing — the v4.11.0 source contains both patches.
-
-## Available checks
-
-Check (implemented via Checker interface) is core concept in anycastd, allows
-writing well-tested piece of code to enable or disable announce. In anycastd
-most of checks could be written without any shell invocations i.e. in pure Go
-which is a preferable way. That's why there's no exec command check ;)
-
-For now the following checks are available:
-
-* assigned_address - ensures the address is assigned on interface
-* dns_lookup - performs DNS lookup
-* http_2xx - performs HTTP check and expects 2xx code
-* icmp_ping - performs ICMP ping to the specified host
-* tftp_rrq - performs TFTP GET request to specified URL
-* ntpq - checks local clock offset against remote NTP server from specific addr
-* tls_certificate - performs TLS certificate validation & provide expiration
-  date via metrics
 
 ## Metrics
 

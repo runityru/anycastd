@@ -65,10 +65,8 @@ flowchart LR
     prom -->|"scrape :9090/metrics"| anycastdB
 ```
 
-anycastd can run as a systemd unit or as a container (non-root, see
-[Usage](#usage)). It needs outbound/inbound TCP `179` towards its BGP peers
-(and UDP `3784`/`4784` when [BFD](#bfd) is enabled). The metrics endpoint is
-the only listening socket it opens itself.
+Network requirements: TCP `179` towards the BGP peers (and UDP `3784`/`4784`
+when [BFD](#bfd) is enabled). See [Usage](#usage) for how to run the daemon.
 
 ### Internal architecture
 

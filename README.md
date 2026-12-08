@@ -241,14 +241,179 @@ which is a preferable way. That's why there's no exec command check ;)
 
 For now the following checks are available:
 
-* assigned_address - ensures the address is assigned on interface
-* dns_lookup - performs DNS lookup
-* http_2xx - performs HTTP check and expects 2xx code
-* icmp_ping - performs ICMP ping to the specified host
-* tftp_rrq - performs TFTP GET request to specified URL
-* ntpq - checks local clock offset against remote NTP server from specific addr
-* tls_certificate - performs TLS certificate validation & provide expiration
-  date via metrics
+| Kind | Purpose | Metrics |
+| ---- | ------- | ------- |
+| [`assigned_address`](#assigned_address) | Ensures the IPv4 address is assigned on this host (optionally on a given interface) | - |
+| [`dns_lookup`](#dns_lookup) | Performs a DNS lookup against a resolver | - |
+| [`http_2xx`](#http_2xx) | Performs an HTTP request and expects a 2xx code | - |
+| [`icmp_ping`](#icmp_ping) | Pings a host | [yes](#icmp_ping-check) |
+| [`ntpq`](#ntpq) | Checks the local clock offset against a remote NTP server | [yes](#ntpq-check) |
+| [`tftp_rrq`](#tftp_rrq) | Performs a TFTP read request (optionally verifying a SHA-256) | - |
+| [`tls_certificate`](#tls_certificate) | Validates a TLS certificate and exposes its expiry | [yes](#tls_certificate-check) |
+
+Every check is configured as an entry of a service's `checks` list:
+
+```yaml
+checks:
+  - kind: <kind>   # one of the kinds above
+    group: web     # optional, only used by the all_in_group strategy
+    spec: { ... }  # checker-specific, documented below
+```
+
+Checks that take `tries`, `interval` and `timeout` (all required) retry the
+probe up to `tries` times, waiting `interval` between attempts, and fail only
+if no attempt succeeds. `interval` and `timeout` are Go durations (`100ms`,
+`3s`, ...).
+
+### assigned_address
+
+Succeeds when the IPv4 address is assigned on the host. Useful to make sure the
+anycast VIP is actually configured (e.g. on `dummy0`) before announcing it.
+
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `ipv4` | yes | IPv4 address that must be assigned locally |
+| `interface` | no | If set, the address must be assigned on this interface |
+
+```yaml
+- kind: assigned_address
+  spec:
+    interface: dummy0
+    ipv4: 10.0.0.128
+```
+
+### dns_lookup
+
+Resolves `query` through a specific resolver, e.g. a local DNS server being
+protected by the anycast address.
+
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `query` | yes | DNS name to resolve |
+| `resolver` | yes | Resolver as `host:port` |
+| `tries`, `interval`, `timeout` | yes | Retry parameters |
+
+```yaml
+- kind: dns_lookup
+  spec:
+    query: example.com
+    resolver: 127.0.0.1:53
+    tries: 3
+    interval: 100ms
+    timeout: 3s
+```
+
+### http_2xx
+
+Sends an HTTP request and expects a `2xx` response.
+
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `url` | yes | Target URL |
+| `method` | yes | HTTP method (`GET`, `POST`, ...) |
+| `headers` | no | Map of extra request headers (use `Host` to set the virtual host) |
+| `payload` | no | Request body |
+| `tries`, `interval`, `timeout` | yes | Retry parameters |
+
+```yaml
+- kind: http_2xx
+  spec:
+    url: http://127.0.0.1:8080/healthz
+    method: GET
+    headers:
+      Host: example.com
+    tries: 3
+    interval: 100ms
+    timeout: 2s
+```
+
+### icmp_ping
+
+Pings a host and fails on packet loss. Exposes RTT/loss metrics, see
+[icmp_ping metrics](#icmp_ping-check).
+
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `static.host` | yes | Host name or IP to ping |
+| `tries`, `interval`, `timeout` | yes | Retry parameters |
+
+```yaml
+- kind: icmp_ping
+  spec:
+    static:
+      host: 10.0.0.252
+    tries: 3
+    interval: 100ms
+    timeout: 5s
+```
+
+### ntpq
+
+Compares the local clock with a remote NTP server, sending from `src_addr`.
+A verified offset above `offset_threshold` fails the check; an unverified or
+missing reply does **not** (only a verified failure withdraws the route).
+Exposes offset/RTT metrics, see [ntpq metrics](#ntpq-check).
+
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `server` | yes | NTP server host or IP |
+| `src_addr` | yes | Source IP (its family must match an IP-literal `server`) |
+| `offset_threshold` | yes | Maximum accepted clock offset |
+| `tries`, `interval`, `timeout` | yes | Retry parameters |
+
+```yaml
+- kind: ntpq
+  spec:
+    server: 0.pool.ntp.org
+    src_addr: 192.168.0.1
+    tries: 3
+    offset_threshold: 125ms
+    interval: 100ms
+    timeout: 5s
+```
+
+### tftp_rrq
+
+Performs a TFTP read request (RRQ), e.g. for a PXE boot server.
+
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `url` | yes | `tftp://host:port/file` to fetch |
+| `expected_sha256` | no | 64-character hex digest the downloaded file must match |
+| `tries`, `interval`, `timeout` | yes | Retry parameters |
+
+```yaml
+- kind: tftp_rrq
+  spec:
+    url: tftp://127.0.0.1:69/lpxelinux.0
+    tries: 3
+    interval: 100ms
+    timeout: 5s
+```
+
+### tls_certificate
+
+Validates a TLS certificate and exposes its remaining validity, see
+[tls_certificate metrics](#tls_certificate-check).
+
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `local.path` | one of `local` / `remote` | Path to a certificate file on disk |
+| `remote.host` | one of `local` / `remote` | `host:port` of a TLS server to inspect |
+| `remote.insecure` | no | Skip chain verification of the remote server |
+| `common_name` | no | Expected certificate common name |
+| `dns_names` | no | DNS names the certificate must cover |
+| `ip_addresses` | no | IP addresses the certificate must cover |
+| `issuer` | no | Expected issuer |
+
+```yaml
+- kind: tls_certificate
+  spec:
+    local:
+      path: /etc/ssl/pki/cert.pem
+    dns_names:
+      - site.example.org
+```
 
 ## Configuration
 

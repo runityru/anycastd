@@ -66,7 +66,7 @@ flowchart LR
 ```
 
 Network requirements: TCP `179` towards the BGP peers (and UDP `3784`/`4784`
-when [BFD](#bfd) is enabled). See [Usage](#usage) for how to run the daemon.
+when [BFD](#bfd) is enabled). See the [Quick start](#quick-start) to run it.
 
 ### Internal architecture
 
@@ -213,7 +213,9 @@ the routes.
      address: 127.0.0.1:9090
    ```
 
-3. Run it (binary or container):
+3. Run it. anycastd is a compact daemon: run the Go binary under systemd, or
+   use the container image (docker/podman/...), published alongside the
+   binaries:
 
    ```sh
    CONFIG_PATH=./config.yaml LOG_LEVEL=INFO ./anycastd
@@ -221,24 +223,14 @@ the routes.
    docker run --network host -v $PWD/config.yaml:/config.yaml ghcr.io/runityru/anycastd
    ```
 
-4. Verify: `curl -s 127.0.0.1:9090/metrics | grep anycastd_service_` — then
+4. Verify: the Prometheus endpoint lets SREs see why a route was withdrawn
+   (see [Metrics](#metrics)): `curl -s 127.0.0.1:9090/metrics | grep anycastd_service_` — then
    check on the router that the peer is `Established` and receives the prefix.
    Stop the local service and watch the prefix being withdrawn after
    `denounce_threshold × check_interval`.
 
 > The router side must accept the BGP session and ECMP the prefix across the
 > nodes; anycastd only controls the announce/withdraw side.
-
-## Usage
-
-anycastd is written as a pretty compact daemon like application so it could
-run in two main ways: via systemd or via docker/podman/any other container
-engine so that's why there's a container image in packages is available in
-parallel with traditional Go binaries.
-
-For monitoring purposes anycastd listens HTTP socket with Prometheus metrics
-endpoint so once routes are removed from the announce SREs could go and check
-why that happened.
 
 ## Configuration
 

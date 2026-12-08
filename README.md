@@ -251,7 +251,34 @@ the routes.
    protects against node/link failure; service failures are still handled by
    the checks above.
 
-3. Run it. anycastd is a compact daemon: run the Go binary under systemd, or
+3. Get the binary or the image. Pick one:
+
+   * **Container image** (published to GHCR):
+
+     ```sh
+     docker pull ghcr.io/runityru/anycastd:latest
+     ```
+
+   * **Build from source** (Go `1.27.2`, see `go.mod`):
+
+     ```sh
+     go build -o anycastd ./cmd/anycastd
+     ```
+
+   * **Same build as the release** (needs [GoReleaser](https://goreleaser.com);
+     builds into `dist/` with the version and timestamp embedded):
+
+     ```sh
+     make build                # snapshot build, binaries in dist/
+     make container-image      # multi-arch (amd64+arm64) image, needs docker buildx
+     make test                 # unit tests; `make lint` for the static analysis
+     ```
+
+     `make container-image` reuses the binaries produced by `make build`, so
+     run `make build` first. `IMAGE`, `TAGS` and `PLATFORMS` can be overridden,
+     and `make container-image push=true` pushes the image.
+
+4. Run it. anycastd is a compact daemon: run the Go binary under systemd, or
    use the container image (docker/podman/...), published alongside the
    binaries:
 
@@ -261,7 +288,7 @@ the routes.
    docker run --network host -v $PWD/config.yaml:/config.yaml ghcr.io/runityru/anycastd
    ```
 
-4. Verify: the Prometheus endpoint lets SREs see why a route was withdrawn
+5. Verify: the Prometheus endpoint lets SREs see why a route was withdrawn
    (see [Metrics](#metrics)):
    `curl -s 127.0.0.1:9090/metrics | grep anycastd_service_` — then
    check on the router that the peer is `Established` and receives the prefix.

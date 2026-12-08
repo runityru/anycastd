@@ -3,6 +3,7 @@
 [![Verify](https://github.com/runityru/anycastd/actions/workflows/verify.yml/badge.svg?branch=master)](https://github.com/runityru/anycastd/actions/workflows/verify.yml)
 [![Go Report Card](https://goreportcard.com/badge/github.com/runityru/anycastd)](https://goreportcard.com/report/github.com/runityru/anycastd)
 [![Go Reference](https://pkg.go.dev/badge/github.com/runityru/anycastd.svg)](https://pkg.go.dev/github.com/runityru/anycastd)
+[![Container image](https://img.shields.io/badge/ghcr.io-runityru%2Fanycastd-blue?logo=docker)](https://github.com/runityru/anycastd/pkgs/container/anycastd)
 
 anycastd is aimed to bring new age approaches to classic applications by allowing
 to announce virtual addresses via BGP w/ service-level checks.
@@ -253,7 +254,8 @@ the routes.
 
 3. Get the binary or the image. Pick one:
 
-   * **Container image** (published to GHCR):
+   * **Container image**, published to the GitHub Container Registry
+     ([`ghcr.io/runityru/anycastd`](https://github.com/runityru/anycastd/pkgs/container/anycastd)):
 
      ```sh
      docker pull ghcr.io/runityru/anycastd:latest

@@ -419,21 +419,32 @@ Validates a TLS certificate and exposes its remaining validity, see
 
 anycastd aims to follow [12factor](https://12factor.net) principles however
 it's not always possible to encode complex data structures into environment
-variable. So configuration is divided into two ways:
+variables. So configuration is split in two:
+
+* a **configuration file** (YAML or JSON) describing *what* to announce, *where*
+  and *which checks* to run;
+* two **environment variables** for the process itself.
+
+| Section | What it configures |
+| ------- | ------------------ |
+| [Environment](#environment) | Config file path and log level |
+| [Configuration file](#configuration-file) | File format and a complete example |
+| [announcer](#announcer) | BGP engine, identity, announced routes |
+| [peers](#peers) | Upstream routers to peer with |
+| [BFD](#bfd) | Fast failure detection towards peers (GoBGP v4) |
+| [services](#services) | Health-check loops, strategies, anti-flap thresholds |
+| [Hysteresis](#hysteresis-anti-flap) | Delay announce/withdraw to avoid flapping |
+| [metrics](#metrics-endpoint) | Prometheus endpoint |
+| [GoBGP engine & security](#gobgp-engine--security-notice) | v3 vs v4, known CVE |
 
 ### Environment
 
-anycastd allows to set the following options via environment variables:
+| Variable | Default | Description |
+| -------- | ------- | ----------- |
+| `CONFIG_PATH` | `/config.yaml` | Path to the configuration file (`.yaml`, `.yml` or `.json`) |
+| `LOG_LEVEL` | `WARN` | Logging verbosity: `TRACE`, `DEBUG`, `INFO`, `WARN` (`WARNING` also accepted), `ERROR`, `FATAL`, `PANIC` |
 
-* `CONFIG_PATH` (string, default: `/config.yaml`) - path to the configuration file
-* `LOG_LEVEL` (ENUM, default: `WARN`) - logging verbosity level, could one of the:
-  * `TRACE`
-  * `DEBUG`
-  * `INFO`
-  * `WARNING`
-  * `ERROR`
-  * `FATAL`
-  * `PANIC`
+There are no command-line flags.
 
 ### Configuration file
 
@@ -533,45 +544,58 @@ metrics:
   address: 127.0.0.1:9090
 ```
 
-### Configuration reference (quick overview)
+### announcer
 
-| Section | Purpose |
-| ------- | ------- |
-| `announcer.engine` | BGP engine, `gobgpv3` or `gobgpv4` (required, no default) |
-| `announcer.router_id`, `local_asn` | Identity of this node in BGP |
-| `announcer.local_address` / `local_address6` | Source address of BGP sessions (required for multihop peers; recommended with BFD) |
-| `announcer.routes` | Prefixes announced while services are healthy (IPv4 routes need an IPv4 peer, IPv6 routes an IPv6 peer) |
-| `announcer.peers` | Upstream routers: `remote_address`, `remote_asn`, optional `enable_multihop` / `multihop_ttl` |
-| `announcer.bfd` | Optional fast failure detection, see [BFD](#bfd) |
-| `services[]` | One health-check loop per entry, see below |
-| `metrics` | Prometheus endpoint (`enabled`, `address`) |
+Identity of this node in BGP and the prefixes it announces.
 
-#### Service options
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `engine` | yes | BGP engine: `gobgpv3` or `gobgpv4` (no default; any other value is a config error). See [engine & security](#gobgp-engine--security-notice) |
+| `router_id` | yes | BGP router ID (IPv4 format) |
+| `local_asn` | yes | Local AS number |
+| `local_address` | no | Local IPv4 address used for BGP sessions |
+| `local_address6` | no | Local IPv6 address used for BGP sessions |
+| `routes` | yes | CIDR prefixes announced while services are healthy |
+| `peers` | yes | At least one [peer](#peers) |
+| `bfd` | no | [BFD](#bfd) settings (GoBGP v4 only) |
 
-| Field | Default | Description |
-| ----- | ------- | ----------- |
-| `name` | - | Service name, used as the `service` metric label |
-| `check_interval` | - | Time between two rounds of checks |
-| `strategy` | `at_least_one` | How individual check results are combined (see below) |
-| `strategy_options` | - | Parameters of the strategy (e.g. `{"n": 0.5}` for `at_least_n_percentage`) |
-| `announce_threshold` | `1` | Consecutive healthy ticks before announcing, see [Hysteresis](#hysteresis-anti-flap) |
-| `denounce_threshold` | `1` | Consecutive failing ticks before withdrawing |
-| `checks[]` | - | List of `{kind, spec, group?}` checks, see [Available checks](#available-checks) |
+Rules worth knowing:
 
-All services share the announcer's `routes`: a prefix is announced when a
-service declares itself healthy and withdrawn when it does not.
+* An IPv4 route needs at least one IPv4 peer; an IPv6 route needs an IPv6 peer.
+* `local_address` / `local_address6` must be a plain session address: no IPv6
+  link-local, no zone, no IPv4-mapped IPv6 address.
+* When unset (or unspecified), GoBGP picks the source address from the kernel
+  routing table. Set it explicitly for multihop peers and when using BFD.
+* All services share the same `routes`: a prefix is announced when a service
+  declares itself healthy and withdrawn when it does not.
 
-#### Strategies
+### peers
 
-A strategy turns the list of individual check results into a single
-"service is down" decision (implemented in `service/strategy.go`):
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `name` | yes | Peer name (for logs and metrics) |
+| `remote_address` | yes | Peer IP, IPv4 or IPv6 (same restrictions as local addresses, and not unspecified) |
+| `remote_asn` | yes | Remote AS number |
+| `enable_multihop` | no | Enable eBGP multihop |
+| `multihop_ttl` | with multihop | TTL, `>= 1` when `enable_multihop` is true |
 
-| Strategy | Service is considered **down** when... |
-| -------- | -------------------------------------- |
-| `at_least_one` (default) | **any** check failed |
-| `all` | **every** check failed |
-| `all_in_group` | every check of **any** group failed (checks are grouped by their `group` field; checks without `group` form one group) |
-| `at_least_n_percentage` | the ratio of failed checks exceeds `n` (from `strategy_options`: `{"n": <float>}`) |
+An IPv6 `remote_address` selects `local_address6`, an IPv4 one `local_address`.
+A multihop peer requires the matching local address.
+
+```yaml
+peers:
+  - name: tor_1                 # directly connected router
+    remote_address: 10.0.0.252
+    remote_asn: 65000
+  - name: core_1                # router several hops away
+    remote_address: 10.9.0.1
+    remote_asn: 65000
+    enable_multihop: true
+    multihop_ttl: 3
+  - name: tor_1_v6              # IPv6 session
+    remote_address: 2001:db8::252
+    remote_asn: 65000
+```
 
 ### BFD
 
@@ -621,7 +645,36 @@ required** (ports are > 1024 and the container runs as `USER 65534`). BFD must
 be enabled on **both** sides to come up. Like BGP, BFD is **not
 authenticated**.
 
-## Hysteresis (anti-flap)
+### services
+
+Each entry is an independent check loop. At every `check_interval` the checks
+run, a [strategy](#strategies) decides whether the service is healthy, and the
+[hysteresis](#hysteresis-anti-flap) thresholds decide when to announce or
+withdraw.
+
+| Field | Required | Default | Description |
+| ----- | -------- | ------- | ----------- |
+| `name` | yes | - | Service name, used as the `service` metric label |
+| `check_interval` | yes | - | Time between two rounds of checks |
+| `checks` | yes | - | List of `{kind, spec, group?}`, see [Available checks](#available-checks) |
+| `strategy` | no | `at_least_one` | How check results are combined |
+| `strategy_options` | no | - | Strategy parameters (e.g. `{"n": 0.5}`) |
+| `announce_threshold` | no | `1` | Consecutive healthy ticks before announcing |
+| `denounce_threshold` | no | `1` | Consecutive failing ticks before withdrawing |
+
+#### Strategies
+
+A strategy turns the list of individual check results into a single
+"service is down" decision (implemented in `service/strategy.go`):
+
+| Strategy | Service is considered **down** when... |
+| -------- | -------------------------------------- |
+| `at_least_one` (default) | **any** check failed |
+| `all` | **every** check failed |
+| `all_in_group` | every check of **any** group failed (checks are grouped by their `group` field; checks without `group` form one group) |
+| `at_least_n_percentage` | the ratio of failed checks exceeds `n` (from `strategy_options`: `{"n": <float>}`) |
+
+### Hysteresis (anti-flap)
 
 By default anycastd announces/withdraws a prefix immediately whenever the
 service health flips. For a briefly wavering check this causes BGP route
@@ -649,7 +702,17 @@ set it consciously. `anycastd_service_up` always reflects the **raw** health
 every tick (unaffected by thresholds) and may diverge from the actual
 announced state while a streak is below its threshold.
 
-## GoBGP engine & security notice
+### metrics endpoint
+
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `enabled` | yes | Start the Prometheus HTTP server and the GoBGP metrics poller |
+| `address` | yes | `host:port` to listen on; metrics are served on `/metrics` |
+
+The endpoint has **no TLS and no authentication**: bind it to a loopback or
+management address. See [Metrics](#metrics) for the exposed series.
+
+### GoBGP engine & security notice
 
 anycastd can run on **GoBGP v3** (`engine: gobgpv3`) or **GoBGP v4**
 (`engine: gobgpv4`). Operators should be aware of the following security

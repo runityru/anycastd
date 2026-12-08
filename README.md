@@ -213,6 +213,24 @@ the routes.
      address: 127.0.0.1:9090
    ```
 
+   The example uses a single HTTP check, but a service can combine several
+   checks to decide whether the node should attract traffic. Pure Go, no shell
+   commands; details in [Available checks](#available-checks):
+
+   | You want to verify... | Use |
+   | --------------------- | --- |
+   | The application answers (web/API) | [`http_2xx`](#http_2xx) |
+   | A DNS server resolves names | [`dns_lookup`](#dns_lookup) |
+   | A PXE/TFTP server serves a file (optionally with a given SHA-256) | [`tftp_rrq`](#tftp_rrq) |
+   | The anycast VIP is really configured on the host/interface | [`assigned_address`](#assigned_address) |
+   | A TLS certificate is valid and not about to expire | [`tls_certificate`](#tls_certificate) |
+   | The clock is in sync with an NTP server | [`ntpq`](#ntpq) |
+   | A gateway or dependency is reachable | [`icmp_ping`](#icmp_ping) |
+
+   Combine several checks per service and choose how their results are merged
+   with a [strategy](#strategies) (e.g. withdraw if *any* check fails, or only
+   if *all* do).
+
 3. Run it. anycastd is a compact daemon: run the Go binary under systemd, or
    use the container image (docker/podman/...), published alongside the
    binaries:

@@ -262,7 +262,8 @@ the routes.
    ```
 
 4. Verify: the Prometheus endpoint lets SREs see why a route was withdrawn
-   (see [Metrics](#metrics)): `curl -s 127.0.0.1:9090/metrics | grep anycastd_service_` — then
+   (see [Metrics](#metrics)):
+   `curl -s 127.0.0.1:9090/metrics | grep anycastd_service_` — then
    check on the router that the peer is `Established` and receives the prefix.
    Stop the local service and watch the prefix being withdrawn after
    `denounce_threshold × check_interval`.
@@ -611,12 +612,12 @@ For now the following checks are available:
 | [`assigned_address`](#assigned_address) | Ensures the IPv4 address is assigned on this host (optionally on a given interface) | common only: [`anycastd_check_duration_seconds`](#checks) |
 | [`dns_lookup`](#dns_lookup) | Performs a DNS lookup against a resolver | common only: [`anycastd_check_duration_seconds`](#checks) |
 | [`http_2xx`](#http_2xx) | Performs an HTTP request and expects a 2xx code | common only: [`anycastd_check_duration_seconds`](#checks) |
-| [`icmp_ping`](#icmp_ping) | Pings a host | common: [`anycastd_check_duration_seconds`](#checks)<br/>specific: [RTT, loss, packet counters](#icmp_ping-check) |
-| [`ntpq`](#ntpq) | Checks the local clock offset against a remote NTP server | common: [`anycastd_check_duration_seconds`](#checks)<br/>specific: [clock offset, NTP RTT](#ntpq-check) |
+| [`icmp_ping`](#icmp_ping) | Pings a host | common: [`anycastd_check_duration_seconds`](#checks); specific: [RTT, loss, packet counters](#icmp_ping-check) |
+| [`ntpq`](#ntpq) | Checks the local clock offset against a remote NTP server | common: [`anycastd_check_duration_seconds`](#checks); specific: [clock offset, NTP RTT](#ntpq-check) |
 | [`tftp_rrq`](#tftp_rrq) | Performs a TFTP read request (optionally verifying a SHA-256) | common only: [`anycastd_check_duration_seconds`](#checks) |
-| [`tls_certificate`](#tls_certificate) | Validates a TLS certificate and exposes its expiry | common: [`anycastd_check_duration_seconds`](#checks)<br/>specific: [time before expiry](#tls_certificate-check) |
+| [`tls_certificate`](#tls_certificate) | Validates a TLS certificate and exposes its expiry | common: [`anycastd_check_duration_seconds`](#checks); specific: [time before expiry](#tls_certificate-check) |
 
-**About the Metrics column**
+#### About the Metrics column
 
 * **Common metric (all checks).** Every check, whatever its kind, is timed by
   the service loop and reported in
@@ -1004,26 +1005,26 @@ polled from the BGP engine (every second) and remapped into the
 
 | Metric name | Labels | Type | Description |
 | ----------- | ------ | ---- | ----------- |
-| anycastd_gobgp_peer_admin_state                   | router_id, peer | gauge     | Peer state 0=up, 1=down, 2=pfx_ct                                                                   |
-| anycastd_gobgp_peer_asn                           | router_id, peer | gauge     | AS number of the peer                                                                               |
-| anycastd_gobgp_peer_count                         | router_id       | gauge     | Total amount of peers configured for the GoBGP instance                                             |
-| anycastd_gobgp_peer_flops_count                   | router_id, peer | gauge     | Peer flops count                                                                                    |
-| anycastd_gobgp_peer_local_asn                     | router_id, peer | gauge     | AS number presented to the peer by this router                                                      |
-| anycastd_gobgp_peer_out_queue_count               | router_id, peer | gauge     | Peer outgoing messages queue                                                                        |
-| anycastd_gobgp_peer_password_set_flag             | router_id, peer | gauge     | Whether the peer have peer password set flag set                                                    |
-| anycastd_gobgp_peer_remove_private_flag           | router_id, peer | gauge     | Whether the peer have remove private flag set                                                       |
-| anycastd_gobgp_peer_send_community_flag           | router_id, peer | gauge     | Whether the peer have send community flag set                                                       |
-| anycastd_gobgp_peer_session_state                 | router_id, peer | gauge     | Peer session state 0=unknown, 1=idle, 2=connect, 3=active, 4=opensent, 5=openconfirm, 6=established |
-| anycastd_gobgp_peer_type                          | router_id, peer | gauge     | Peer type 0=internal, 1=external                                                                    |
-| anycastd_gobgp_peer_uptime_seconds                | router_id, peer | gauge     | Unix time in seconds at which the BGP session with the peer last came up                            |
+| anycastd_gobgp_peer_admin_state | router_id, peer | gauge | Peer state 0=up, 1=down, 2=pfx_ct |
+| anycastd_gobgp_peer_asn | router_id, peer | gauge | AS number of the peer |
+| anycastd_gobgp_peer_count | router_id | gauge | Total amount of peers configured for the GoBGP instance |
+| anycastd_gobgp_peer_flops_count | router_id, peer | gauge | Peer flops count |
+| anycastd_gobgp_peer_local_asn | router_id, peer | gauge | AS number presented to the peer by this router |
+| anycastd_gobgp_peer_out_queue_count | router_id, peer | gauge | Peer outgoing messages queue |
+| anycastd_gobgp_peer_password_set_flag | router_id, peer | gauge | Whether the peer have peer password set flag set |
+| anycastd_gobgp_peer_remove_private_flag | router_id, peer | gauge | Whether the peer have remove private flag set |
+| anycastd_gobgp_peer_send_community_flag | router_id, peer | gauge | Whether the peer have send community flag set |
+| anycastd_gobgp_peer_session_state | router_id, peer | gauge | Peer session state 0=unknown, 1=idle, 2=connect, 3=active, 4=opensent, 5=openconfirm, 6=established |
+| anycastd_gobgp_peer_type | router_id, peer | gauge | Peer type 0=internal, 1=external |
+| anycastd_gobgp_peer_uptime_seconds | router_id, peer | gauge | Unix time in seconds at which the BGP session with the peer last came up |
 
 #### Routes
 
 | Metric name | Labels | Type | Description |
 | ----------- | ------ | ---- | ----------- |
-| anycastd_gobgp_peer_routes_accepted               | router_id, peer | gauge     | Number of routes accepted from the peer, summed across address families                             |
-| anycastd_gobgp_peer_routes_advertised             | router_id, peer | gauge     | Number of routes advertised to the peer, summed across address families                             |
-| anycastd_gobgp_peer_routes_received               | router_id, peer | gauge     | Number of routes received from the peer, summed across address families                             |
+| anycastd_gobgp_peer_routes_accepted | router_id, peer | gauge | Number of routes accepted from the peer, summed across address families |
+| anycastd_gobgp_peer_routes_advertised | router_id, peer | gauge | Number of routes advertised to the peer, summed across address families |
+| anycastd_gobgp_peer_routes_received | router_id, peer | gauge | Number of routes received from the peer, summed across address families |
 
 Route counters are summed across all address families of the peer.
 
@@ -1031,13 +1032,13 @@ Route counters are summed across all address families of the peer.
 
 | Metric name | Labels | Type | Description |
 | ----------- | ------ | ---- | ----------- |
-| anycastd_gobgp_peer_bfd_failure_transitions       | router_id, peer | gauge     | Number of BFD session failure transitions (monotonic; present only when BFD is enabled, GoBGP v4)   |
-| anycastd_gobgp_peer_bfd_last_failure_time_seconds | router_id, peer | gauge     | Unix time in seconds of the last BFD failure (present only when BFD is enabled, GoBGP v4)           |
-| anycastd_gobgp_peer_bfd_packets_received          | router_id, peer | gauge     | Number of BFD packets received (monotonic; present only when BFD is enabled, GoBGP v4)              |
-| anycastd_gobgp_peer_bfd_packets_transmitted       | router_id, peer | gauge     | Number of BFD packets transmitted (monotonic; present only when BFD is enabled, GoBGP v4)           |
-| anycastd_gobgp_peer_bfd_remote_diagnostic_code    | router_id, peer | gauge     | Remote BFD diagnostic code (RFC 5880; present only when BFD is enabled, GoBGP v4)                   |
-| anycastd_gobgp_peer_bfd_remote_state              | router_id, peer | gauge     | Remote BFD session state of the peer 0=down, 1=up (present only when BFD is enabled, GoBGP v4)      |
-| anycastd_gobgp_peer_bfd_state                     | router_id, peer | gauge     | BFD session state of the peer 0=down, 1=up (via GoBGP ListBfdPeer)                                  |
+| anycastd_gobgp_peer_bfd_failure_transitions | router_id, peer | gauge | Number of BFD session failure transitions (monotonic; present only when BFD is enabled, GoBGP v4) |
+| anycastd_gobgp_peer_bfd_last_failure_time_seconds | router_id, peer | gauge | Unix time in seconds of the last BFD failure (present only when BFD is enabled, GoBGP v4) |
+| anycastd_gobgp_peer_bfd_packets_received | router_id, peer | gauge | Number of BFD packets received (monotonic; present only when BFD is enabled, GoBGP v4) |
+| anycastd_gobgp_peer_bfd_packets_transmitted | router_id, peer | gauge | Number of BFD packets transmitted (monotonic; present only when BFD is enabled, GoBGP v4) |
+| anycastd_gobgp_peer_bfd_remote_diagnostic_code | router_id, peer | gauge | Remote BFD diagnostic code (RFC 5880; present only when BFD is enabled, GoBGP v4) |
+| anycastd_gobgp_peer_bfd_remote_state | router_id, peer | gauge | Remote BFD session state of the peer 0=down, 1=up (present only when BFD is enabled, GoBGP v4) |
+| anycastd_gobgp_peer_bfd_state | router_id, peer | gauge | BFD session state of the peer 0=down, 1=up (via GoBGP ListBfdPeer) |
 
 Only `anycastd_gobgp_peer_bfd_state` is always exposed; the other `peer_bfd_*`
 series are present **only when BFD is enabled** for a peer (GoBGP v4). See
@@ -1047,35 +1048,35 @@ series are present **only when BFD is enabled** for a peer (GoBGP v4). See
 
 | Metric name | Labels | Type | Description |
 | ----------- | ------ | ---- | ----------- |
-| anycastd_gobgp_received_messages_keepalive        | router_id, peer | gauge     | Number of Keepalive messages received from the peer                                                 |
-| anycastd_gobgp_received_messages_notification     | router_id, peer | gauge     | Number of Notification messages received from the peer                                              |
-| anycastd_gobgp_received_messages_open             | router_id, peer | gauge     | Number of Open messages received from the peer                                                      |
-| anycastd_gobgp_received_messages_refresh          | router_id, peer | gauge     | Number of Refresh messages received from the peer                                                   |
-| anycastd_gobgp_received_messages_total            | router_id, peer | gauge     | Total number of messages received from the peer                                                     |
-| anycastd_gobgp_received_messages_update           | router_id, peer | gauge     | Number of Update messages received from the peer                                                    |
-| anycastd_gobgp_received_messages_withdraw_prefix  | router_id, peer | gauge     | Number of Withdraw Prefix messages received from the peer                                           |
-| anycastd_gobgp_received_messages_withdraw_update  | router_id, peer | gauge     | Number of Withdraw Update messages received from the peer                                           |
-| anycastd_gobgp_sent_messages_keepalive            | router_id, peer | gauge     | Number of Keepalive messages sent to the peer                                                       |
-| anycastd_gobgp_sent_messages_notification         | router_id, peer | gauge     | Number of Notification messages sent to the peer                                                    |
-| anycastd_gobgp_sent_messages_open                 | router_id, peer | gauge     | Number of Open messages sent to the peer                                                            |
-| anycastd_gobgp_sent_messages_refresh              | router_id, peer | gauge     | Number of Refresh messages sent to the peer                                                         |
-| anycastd_gobgp_sent_messages_total                | router_id, peer | gauge     | Total number of messages sent to the peer                                                           |
-| anycastd_gobgp_sent_messages_update               | router_id, peer | gauge     | Number of Update messages sent to the peer                                                          |
-| anycastd_gobgp_sent_messages_withdraw_prefix      | router_id, peer | gauge     | Number of Withdraw Prefix messages sent to the peer                                                 |
-| anycastd_gobgp_sent_messages_withdraw_update      | router_id, peer | gauge     | Number of Withdraw Update messages sent to the peer                                                 |
+| anycastd_gobgp_received_messages_keepalive | router_id, peer | gauge | Number of Keepalive messages received from the peer |
+| anycastd_gobgp_received_messages_notification | router_id, peer | gauge | Number of Notification messages received from the peer |
+| anycastd_gobgp_received_messages_open | router_id, peer | gauge | Number of Open messages received from the peer |
+| anycastd_gobgp_received_messages_refresh | router_id, peer | gauge | Number of Refresh messages received from the peer |
+| anycastd_gobgp_received_messages_total | router_id, peer | gauge | Total number of messages received from the peer |
+| anycastd_gobgp_received_messages_update | router_id, peer | gauge | Number of Update messages received from the peer |
+| anycastd_gobgp_received_messages_withdraw_prefix | router_id, peer | gauge | Number of Withdraw Prefix messages received from the peer |
+| anycastd_gobgp_received_messages_withdraw_update | router_id, peer | gauge | Number of Withdraw Update messages received from the peer |
+| anycastd_gobgp_sent_messages_keepalive | router_id, peer | gauge | Number of Keepalive messages sent to the peer |
+| anycastd_gobgp_sent_messages_notification | router_id, peer | gauge | Number of Notification messages sent to the peer |
+| anycastd_gobgp_sent_messages_open | router_id, peer | gauge | Number of Open messages sent to the peer |
+| anycastd_gobgp_sent_messages_refresh | router_id, peer | gauge | Number of Refresh messages sent to the peer |
+| anycastd_gobgp_sent_messages_total | router_id, peer | gauge | Total number of messages sent to the peer |
+| anycastd_gobgp_sent_messages_update | router_id, peer | gauge | Number of Update messages sent to the peer |
+| anycastd_gobgp_sent_messages_withdraw_prefix | router_id, peer | gauge | Number of Withdraw Prefix messages sent to the peer |
+| anycastd_gobgp_sent_messages_withdraw_update | router_id, peer | gauge | Number of Withdraw Update messages sent to the peer |
 
 #### FSM timings
 
 | Metric name | Labels | Type | Description |
 | ----------- | ------ | ---- | ----------- |
-| anycastd_gobgp_fsm_accept_timing_seconds          | -               | histogram | Histogram of GoBGP FSM accept operation timings, in seconds                                         |
-| anycastd_gobgp_fsm_accept_wait_seconds            | -               | histogram | Histogram of GoBGP FSM accept channel wait delays, in seconds                                       |
-| anycastd_gobgp_fsm_event_timing_seconds           | -               | histogram | Histogram of GoBGP FSM event operation timings, in seconds                                          |
-| anycastd_gobgp_fsm_event_wait_seconds             | -               | histogram | Histogram of GoBGP FSM event channel wait delays, in seconds                                        |
-| anycastd_gobgp_fsm_message_timing_seconds         | -               | histogram | Histogram of GoBGP FSM message operation timings, in seconds                                        |
-| anycastd_gobgp_fsm_message_wait_seconds           | -               | histogram | Histogram of GoBGP FSM message channel wait delays, in seconds                                      |
-| anycastd_gobgp_fsm_mgmt_op_timing_seconds         | -               | histogram | Histogram of GoBGP FSM mgmt_op operation timings, in seconds                                        |
-| anycastd_gobgp_fsm_mgmt_op_wait_seconds           | -               | histogram | Histogram of GoBGP FSM mgmt_op channel wait delays, in seconds                                      |
+| anycastd_gobgp_fsm_accept_timing_seconds | - | histogram | Histogram of GoBGP FSM accept operation timings, in seconds |
+| anycastd_gobgp_fsm_accept_wait_seconds | - | histogram | Histogram of GoBGP FSM accept channel wait delays, in seconds |
+| anycastd_gobgp_fsm_event_timing_seconds | - | histogram | Histogram of GoBGP FSM event operation timings, in seconds |
+| anycastd_gobgp_fsm_event_wait_seconds | - | histogram | Histogram of GoBGP FSM event channel wait delays, in seconds |
+| anycastd_gobgp_fsm_message_timing_seconds | - | histogram | Histogram of GoBGP FSM message operation timings, in seconds |
+| anycastd_gobgp_fsm_message_wait_seconds | - | histogram | Histogram of GoBGP FSM message channel wait delays, in seconds |
+| anycastd_gobgp_fsm_mgmt_op_timing_seconds | - | histogram | Histogram of GoBGP FSM mgmt_op operation timings, in seconds |
+| anycastd_gobgp_fsm_mgmt_op_wait_seconds | - | histogram | Histogram of GoBGP FSM mgmt_op channel wait delays, in seconds |
 
 The `anycastd_gobgp_fsm_*` histograms above are provided **only by the GoBGP v4
 engine**. They are collected by a custom Prometheus collector

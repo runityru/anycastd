@@ -683,10 +683,38 @@ considerations:
 
 ## Metrics
 
-A special part of anycastd is a Prometheus-compatible metrics allows monitoring
-systems to notify operators about any changes in their service.
+anycastd exposes a Prometheus endpoint (`metrics.address`, path `/metrics`) so
+that SREs can see *why* a route was announced or withdrawn. All metrics use the
+`anycastd_` prefix.
 
-For now anycastd provides the following metrics:
+| Section | Question it answers |
+| ------- | ------------------- |
+| [Application](#application) | Is the daemon alive? |
+| [Service](#service) | Is my service healthy, and is its prefix really announced? |
+| [Checks](#checks) | Which check fails, and how long does it take? |
+| [Checker-specific metrics](#checker-specific-metrics) | Extra details from `tls_certificate`, `icmp_ping`, `ntpq` |
+| [GoBGP](#gobgp) | State of BGP/BFD sessions and exchanged routes |
+
+**Debugging a withdrawn prefix:** check `anycastd_service_up` (raw health) and
+`anycastd_service_announced` (effective state), then
+`anycastd_check_duration_seconds` to spot slow/failing checks, then
+`anycastd_gobgp_peer_session_state` to verify that sessions are `6` (established).
+
+Example alert rules:
+
+```yaml
+- alert: AnycastServiceDown
+  expr: anycastd_service_up == 0
+  for: 1m
+- alert: AnycastNotAnnounced
+  expr: anycastd_service_announced == 0
+  for: 2m
+- alert: AnycastBgpSessionDown
+  expr: anycastd_gobgp_peer_session_state != 6
+  for: 1m
+```
+
+### Application
 
 | Metric name | Labels  | Type  | Description                                    |
 | ----------- | ------- | ----- | ---------------------------------------------- |
@@ -709,7 +737,9 @@ Check running engine provides the following metrics.
 | ------------------------------- | -------------- | ----- | -------------------------------------- |
 | anycastd_check_duration_seconds | service, check | gauge | Duration of check execution in seconds |
 
-In addition some checkers could provide their own metrics the list of them is below:
+### Checker-specific metrics
+
+Some checkers provide their own metrics in addition to the common check metrics:
 
 #### tls_certificate check
 
@@ -741,21 +771,49 @@ In addition some checkers could provide their own metrics the list of them is be
 
 ### GoBGP
 
-The core of anycastd for BGP communication is GoBGP which allows so gather
-some details about peers, sessions and announces.
+GoBGP provides details about peers, sessions and announced routes. Peer data is
+polled from the BGP engine (every second) and remapped into the
+`anycastd_gobgp_*` series. Most series carry the `router_id` and `peer` labels.
 
-| Metric name                                       | Labels          | Type      | Description                                                                                         |
-| ------------------------------------------------- | --------------- | --------- | --------------------------------------------------------------------------------------------------- |
-| anycastd_gobgp_fsm_accept_timing_seconds          | -               | histogram | Histogram of GoBGP FSM accept operation timings, in seconds                                         |
-| anycastd_gobgp_fsm_accept_wait_seconds            | -               | histogram | Histogram of GoBGP FSM accept channel wait delays, in seconds                                       |
-| anycastd_gobgp_fsm_event_timing_seconds           | -               | histogram | Histogram of GoBGP FSM event operation timings, in seconds                                          |
-| anycastd_gobgp_fsm_event_wait_seconds             | -               | histogram | Histogram of GoBGP FSM event channel wait delays, in seconds                                        |
-| anycastd_gobgp_fsm_message_timing_seconds         | -               | histogram | Histogram of GoBGP FSM message operation timings, in seconds                                        |
-| anycastd_gobgp_fsm_message_wait_seconds           | -               | histogram | Histogram of GoBGP FSM message channel wait delays, in seconds                                      |
-| anycastd_gobgp_fsm_mgmt_op_timing_seconds         | -               | histogram | Histogram of GoBGP FSM mgmt_op operation timings, in seconds                                        |
-| anycastd_gobgp_fsm_mgmt_op_wait_seconds           | -               | histogram | Histogram of GoBGP FSM mgmt_op channel wait delays, in seconds                                      |
+| Group | What it tells you |
+| ----- | ----------------- |
+| [Peers & sessions](#peers--sessions) | Is the BGP session up? Since when? Is it flapping? |
+| [Routes](#routes) | How many routes are exchanged with each peer |
+| [BFD](#bfd-metrics) | State and statistics of BFD sessions (GoBGP v4, BFD enabled) |
+| [Messages](#bgp-messages) | BGP message counters sent to / received from each peer |
+| [FSM timings](#fsm-timings) | Internal GoBGP v4 event-loop latencies |
+
+#### Peers & sessions
+
+| Metric name | Labels | Type | Description |
+| ----------- | ------ | ---- | ----------- |
 | anycastd_gobgp_peer_admin_state                   | router_id, peer | gauge     | Peer state 0=up, 1=down, 2=pfx_ct                                                                   |
 | anycastd_gobgp_peer_asn                           | router_id, peer | gauge     | AS number of the peer                                                                               |
+| anycastd_gobgp_peer_count                         | router_id       | gauge     | Total amount of peers configured for the GoBGP instance                                             |
+| anycastd_gobgp_peer_flops_count                   | router_id, peer | gauge     | Peer flops count                                                                                    |
+| anycastd_gobgp_peer_local_asn                     | router_id, peer | gauge     | AS number presented to the peer by this router                                                      |
+| anycastd_gobgp_peer_out_queue_count               | router_id, peer | gauge     | Peer outgoing messages queue                                                                        |
+| anycastd_gobgp_peer_password_set_flag             | router_id, peer | gauge     | Whether the peer have peer password set flag set                                                    |
+| anycastd_gobgp_peer_remove_private_flag           | router_id, peer | gauge     | Whether the peer have remove private flag set                                                       |
+| anycastd_gobgp_peer_send_community_flag           | router_id, peer | gauge     | Whether the peer have send community flag set                                                       |
+| anycastd_gobgp_peer_session_state                 | router_id, peer | gauge     | Peer session state 0=unknown, 1=idle, 2=connect, 3=active, 4=opensent, 5=openconfirm, 6=established |
+| anycastd_gobgp_peer_type                          | router_id, peer | gauge     | Peer type 0=internal, 1=external                                                                    |
+| anycastd_gobgp_peer_uptime_seconds                | router_id, peer | gauge     | Unix time in seconds at which the BGP session with the peer last came up                            |
+
+#### Routes
+
+| Metric name | Labels | Type | Description |
+| ----------- | ------ | ---- | ----------- |
+| anycastd_gobgp_peer_routes_accepted               | router_id, peer | gauge     | Number of routes accepted from the peer, summed across address families                             |
+| anycastd_gobgp_peer_routes_advertised             | router_id, peer | gauge     | Number of routes advertised to the peer, summed across address families                             |
+| anycastd_gobgp_peer_routes_received               | router_id, peer | gauge     | Number of routes received from the peer, summed across address families                             |
+
+Route counters are summed across all address families of the peer.
+
+#### BFD metrics
+
+| Metric name | Labels | Type | Description |
+| ----------- | ------ | ---- | ----------- |
 | anycastd_gobgp_peer_bfd_failure_transitions       | router_id, peer | gauge     | Number of BFD session failure transitions (monotonic; present only when BFD is enabled, GoBGP v4)   |
 | anycastd_gobgp_peer_bfd_last_failure_time_seconds | router_id, peer | gauge     | Unix time in seconds of the last BFD failure (present only when BFD is enabled, GoBGP v4)           |
 | anycastd_gobgp_peer_bfd_packets_received          | router_id, peer | gauge     | Number of BFD packets received (monotonic; present only when BFD is enabled, GoBGP v4)              |
@@ -763,19 +821,15 @@ some details about peers, sessions and announces.
 | anycastd_gobgp_peer_bfd_remote_diagnostic_code    | router_id, peer | gauge     | Remote BFD diagnostic code (RFC 5880; present only when BFD is enabled, GoBGP v4)                   |
 | anycastd_gobgp_peer_bfd_remote_state              | router_id, peer | gauge     | Remote BFD session state of the peer 0=down, 1=up (present only when BFD is enabled, GoBGP v4)      |
 | anycastd_gobgp_peer_bfd_state                     | router_id, peer | gauge     | BFD session state of the peer 0=down, 1=up (via GoBGP ListBfdPeer)                                  |
-| anycastd_gobgp_peer_count                         | router_id       | gauge     | Total amount of peers configured for the GoBGP instance                                             |
-| anycastd_gobgp_peer_flops_count                   | router_id, peer | gauge     | Peer flops count                                                                                    |
-| anycastd_gobgp_peer_local_asn                     | router_id, peer | gauge     | AS number presented to the peer by this router                                                      |
-| anycastd_gobgp_peer_out_queue_count               | router_id, peer | gauge     | Peer outgoing messages queue                                                                        |
-| anycastd_gobgp_peer_password_set_flag             | router_id, peer | gauge     | Whether the peer have peer password set flag set                                                    |
-| anycastd_gobgp_peer_remove_private_flag           | router_id, peer | gauge     | Whether the peer have remove private flag set                                                       |
-| anycastd_gobgp_peer_routes_accepted               | router_id, peer | gauge     | Number of routes accepted from the peer, summed across address families                             |
-| anycastd_gobgp_peer_routes_advertised             | router_id, peer | gauge     | Number of routes advertised to the peer, summed across address families                             |
-| anycastd_gobgp_peer_routes_received               | router_id, peer | gauge     | Number of routes received from the peer, summed across address families                             |
-| anycastd_gobgp_peer_send_community_flag           | router_id, peer | gauge     | Whether the peer have send community flag set                                                       |
-| anycastd_gobgp_peer_session_state                 | router_id, peer | gauge     | Peer session state 0=unknown, 1=idle, 2=connect, 3=active, 4=opensent, 5=openconfirm, 6=established |
-| anycastd_gobgp_peer_type                          | router_id, peer | gauge     | Peer type 0=internal, 1=external                                                                    |
-| anycastd_gobgp_peer_uptime_seconds                | router_id, peer | gauge     | Unix time in seconds at which the BGP session with the peer last came up                            |
+
+Only `anycastd_gobgp_peer_bfd_state` is always exposed; the other `peer_bfd_*`
+series are present **only when BFD is enabled** for a peer (GoBGP v4). See
+[BFD](#bfd) for the configuration.
+
+#### BGP messages
+
+| Metric name | Labels | Type | Description |
+| ----------- | ------ | ---- | ----------- |
 | anycastd_gobgp_received_messages_keepalive        | router_id, peer | gauge     | Number of Keepalive messages received from the peer                                                 |
 | anycastd_gobgp_received_messages_notification     | router_id, peer | gauge     | Number of Notification messages received from the peer                                              |
 | anycastd_gobgp_received_messages_open             | router_id, peer | gauge     | Number of Open messages received from the peer                                                      |
@@ -793,9 +847,18 @@ some details about peers, sessions and announces.
 | anycastd_gobgp_sent_messages_withdraw_prefix      | router_id, peer | gauge     | Number of Withdraw Prefix messages sent to the peer                                                 |
 | anycastd_gobgp_sent_messages_withdraw_update      | router_id, peer | gauge     | Number of Withdraw Update messages sent to the peer                                                 |
 
-The `peer_bfd_*` series (beyond `peer_bfd_state`) are present **only when BFD is
-enabled** for a peer (GoBGP v4). The `peer_routes_*` counters are summed across
-all address families for the peer.
+#### FSM timings
+
+| Metric name | Labels | Type | Description |
+| ----------- | ------ | ---- | ----------- |
+| anycastd_gobgp_fsm_accept_timing_seconds          | -               | histogram | Histogram of GoBGP FSM accept operation timings, in seconds                                         |
+| anycastd_gobgp_fsm_accept_wait_seconds            | -               | histogram | Histogram of GoBGP FSM accept channel wait delays, in seconds                                       |
+| anycastd_gobgp_fsm_event_timing_seconds           | -               | histogram | Histogram of GoBGP FSM event operation timings, in seconds                                          |
+| anycastd_gobgp_fsm_event_wait_seconds             | -               | histogram | Histogram of GoBGP FSM event channel wait delays, in seconds                                        |
+| anycastd_gobgp_fsm_message_timing_seconds         | -               | histogram | Histogram of GoBGP FSM message operation timings, in seconds                                        |
+| anycastd_gobgp_fsm_message_wait_seconds           | -               | histogram | Histogram of GoBGP FSM message channel wait delays, in seconds                                      |
+| anycastd_gobgp_fsm_mgmt_op_timing_seconds         | -               | histogram | Histogram of GoBGP FSM mgmt_op operation timings, in seconds                                        |
+| anycastd_gobgp_fsm_mgmt_op_wait_seconds           | -               | histogram | Histogram of GoBGP FSM mgmt_op channel wait delays, in seconds                                      |
 
 The `anycastd_gobgp_fsm_*` histograms above are provided **only by the GoBGP v4
 engine**. They are collected by a custom Prometheus collector

@@ -232,189 +232,6 @@ the routes.
 > The router side must accept the BGP session and ECMP the prefix across the
 > nodes; anycastd only controls the announce/withdraw side.
 
-## Available checks
-
-Check (implemented via Checker interface) is core concept in anycastd, allows
-writing well-tested piece of code to enable or disable announce. In anycastd
-most of checks could be written without any shell invocations i.e. in pure Go
-which is a preferable way. That's why there's no exec command check ;)
-
-For now the following checks are available:
-
-| Kind | Purpose | Metrics |
-| ---- | ------- | ------- |
-| [`assigned_address`](#assigned_address) | Ensures the IPv4 address is assigned on this host (optionally on a given interface) | - |
-| [`dns_lookup`](#dns_lookup) | Performs a DNS lookup against a resolver | - |
-| [`http_2xx`](#http_2xx) | Performs an HTTP request and expects a 2xx code | - |
-| [`icmp_ping`](#icmp_ping) | Pings a host | [yes](#icmp_ping-check) |
-| [`ntpq`](#ntpq) | Checks the local clock offset against a remote NTP server | [yes](#ntpq-check) |
-| [`tftp_rrq`](#tftp_rrq) | Performs a TFTP read request (optionally verifying a SHA-256) | - |
-| [`tls_certificate`](#tls_certificate) | Validates a TLS certificate and exposes its expiry | [yes](#tls_certificate-check) |
-
-Every check is configured as an entry of a service's `checks` list:
-
-```yaml
-checks:
-  - kind: <kind>   # one of the kinds above
-    group: web     # optional, only used by the all_in_group strategy
-    spec: { ... }  # checker-specific, documented below
-```
-
-Checks that take `tries`, `interval` and `timeout` (all required) retry the
-probe up to `tries` times, waiting `interval` between attempts, and fail only
-if no attempt succeeds. `interval` and `timeout` are Go durations (`100ms`,
-`3s`, ...).
-
-### assigned_address
-
-Succeeds when the IPv4 address is assigned on the host. Useful to make sure the
-anycast VIP is actually configured (e.g. on `dummy0`) before announcing it.
-
-| Field | Required | Description |
-| ----- | -------- | ----------- |
-| `ipv4` | yes | IPv4 address that must be assigned locally |
-| `interface` | no | If set, the address must be assigned on this interface |
-
-```yaml
-- kind: assigned_address
-  spec:
-    interface: dummy0
-    ipv4: 10.0.0.128
-```
-
-### dns_lookup
-
-Resolves `query` through a specific resolver, e.g. a local DNS server being
-protected by the anycast address.
-
-| Field | Required | Description |
-| ----- | -------- | ----------- |
-| `query` | yes | DNS name to resolve |
-| `resolver` | yes | Resolver as `host:port` |
-| `tries`, `interval`, `timeout` | yes | Retry parameters |
-
-```yaml
-- kind: dns_lookup
-  spec:
-    query: example.com
-    resolver: 127.0.0.1:53
-    tries: 3
-    interval: 100ms
-    timeout: 3s
-```
-
-### http_2xx
-
-Sends an HTTP request and expects a `2xx` response.
-
-| Field | Required | Description |
-| ----- | -------- | ----------- |
-| `url` | yes | Target URL |
-| `method` | yes | HTTP method (`GET`, `POST`, ...) |
-| `headers` | no | Map of extra request headers (use `Host` to set the virtual host) |
-| `payload` | no | Request body |
-| `tries`, `interval`, `timeout` | yes | Retry parameters |
-
-```yaml
-- kind: http_2xx
-  spec:
-    url: http://127.0.0.1:8080/healthz
-    method: GET
-    headers:
-      Host: example.com
-    tries: 3
-    interval: 100ms
-    timeout: 2s
-```
-
-### icmp_ping
-
-Pings a host and fails on packet loss. Exposes RTT/loss metrics, see
-[icmp_ping metrics](#icmp_ping-check).
-
-| Field | Required | Description |
-| ----- | -------- | ----------- |
-| `static.host` | yes | Host name or IP to ping |
-| `tries`, `interval`, `timeout` | yes | Retry parameters |
-
-```yaml
-- kind: icmp_ping
-  spec:
-    static:
-      host: 10.0.0.252
-    tries: 3
-    interval: 100ms
-    timeout: 5s
-```
-
-### ntpq
-
-Compares the local clock with a remote NTP server, sending from `src_addr`.
-A verified offset above `offset_threshold` fails the check; an unverified or
-missing reply does **not** (only a verified failure withdraws the route).
-Exposes offset/RTT metrics, see [ntpq metrics](#ntpq-check).
-
-| Field | Required | Description |
-| ----- | -------- | ----------- |
-| `server` | yes | NTP server host or IP |
-| `src_addr` | yes | Source IP (its family must match an IP-literal `server`) |
-| `offset_threshold` | yes | Maximum accepted clock offset |
-| `tries`, `interval`, `timeout` | yes | Retry parameters |
-
-```yaml
-- kind: ntpq
-  spec:
-    server: 0.pool.ntp.org
-    src_addr: 192.168.0.1
-    tries: 3
-    offset_threshold: 125ms
-    interval: 100ms
-    timeout: 5s
-```
-
-### tftp_rrq
-
-Performs a TFTP read request (RRQ), e.g. for a PXE boot server.
-
-| Field | Required | Description |
-| ----- | -------- | ----------- |
-| `url` | yes | `tftp://host:port/file` to fetch |
-| `expected_sha256` | no | 64-character hex digest the downloaded file must match |
-| `tries`, `interval`, `timeout` | yes | Retry parameters |
-
-```yaml
-- kind: tftp_rrq
-  spec:
-    url: tftp://127.0.0.1:69/lpxelinux.0
-    tries: 3
-    interval: 100ms
-    timeout: 5s
-```
-
-### tls_certificate
-
-Validates a TLS certificate and exposes its remaining validity, see
-[tls_certificate metrics](#tls_certificate-check).
-
-| Field | Required | Description |
-| ----- | -------- | ----------- |
-| `local.path` | one of `local` / `remote` | Path to a certificate file on disk |
-| `remote.host` | one of `local` / `remote` | `host:port` of a TLS server to inspect |
-| `remote.insecure` | no | Skip chain verification of the remote server |
-| `common_name` | no | Expected certificate common name |
-| `dns_names` | no | DNS names the certificate must cover |
-| `ip_addresses` | no | IP addresses the certificate must cover |
-| `issuer` | no | Expected issuer |
-
-```yaml
-- kind: tls_certificate
-  spec:
-    local:
-      path: /etc/ssl/pki/cert.pem
-    dns_names:
-      - site.example.org
-```
-
 ## Configuration
 
 anycastd aims to follow [12factor](https://12factor.net) principles however
@@ -433,6 +250,7 @@ variables. So configuration is split in two:
 | [peers](#peers) | Upstream routers to peer with |
 | [BFD](#bfd) | Fast failure detection towards peers (GoBGP v4) |
 | [services](#services) | Health-check loops, strategies, anti-flap thresholds |
+| [Available checks](#available-checks) | The health checks (`kind` + `spec`) usable in a service |
 | [Hysteresis](#hysteresis-anti-flap) | Delay announce/withdraw to avoid flapping |
 | [metrics](#metrics-endpoint) | Prometheus endpoint |
 | [GoBGP engine & security](#gobgp-engine--security-notice) | v3 vs v4, known CVE |
@@ -445,6 +263,12 @@ variables. So configuration is split in two:
 | `LOG_LEVEL` | `WARN` | Logging verbosity: `TRACE`, `DEBUG`, `INFO`, `WARN` (`WARNING` also accepted), `ERROR`, `FATAL`, `PANIC` |
 
 There are no command-line flags.
+
+Example:
+
+```sh
+CONFIG_PATH=/etc/anycastd/config.yaml LOG_LEVEL=INFO anycastd
+```
 
 ### Configuration file
 
@@ -569,6 +393,21 @@ Rules worth knowing:
 * All services share the same `routes`: a prefix is announced when a service
   declares itself healthy and withdrawn when it does not.
 
+Example:
+
+```yaml
+announcer:
+  engine: gobgpv4
+  router_id: 10.3.3.3
+  local_asn: 65999
+  local_address: 10.0.0.1
+  local_address6: 2001:db8::1
+  routes:
+    - 10.0.0.128/32
+    - 2001:db8:1::/48
+  peers: [...]   # see below
+```
+
 ### peers
 
 | Field | Required | Description |
@@ -616,6 +455,23 @@ automatically from `peer.enable_multihop`) BFD runs in multihop mode.
 Multihop is **not** configured inside `bfd` — it is derived from the peer's
 `enable_multihop` automatically.
 
+Example:
+
+```yaml
+announcer:
+  engine: gobgpv4        # BFD requires GoBGP v4
+  local_address: 10.0.0.1  # recommended with BFD
+  bfd:
+    enabled: true
+    min_tx_interval: 300ms
+    min_rx_interval: 300ms
+    multiplier: 3        # ~900ms detection time
+  peers:
+    - name: tor_1
+      remote_address: 10.0.0.252
+      remote_asn: 65000
+```
+
 **`port` semantics**: `announcer.bfd.port` is the **destination** port that
 anycastd sends BFD packets **to the peer**. The default is **`3784` for all
 peers, including multihop** — GoBGP v4 does not switch the destination port
@@ -662,6 +518,24 @@ withdraw.
 | `announce_threshold` | no | `1` | Consecutive healthy ticks before announcing |
 | `denounce_threshold` | no | `1` | Consecutive failing ticks before withdrawing |
 
+Example:
+
+```yaml
+services:
+  - name: dns
+    check_interval: 10s
+    strategy: all_in_group     # optional
+    announce_threshold: 3      # optional
+    denounce_threshold: 2      # optional
+    checks:
+      - kind: dns_lookup
+        group: resolver
+        spec: { query: example.com, resolver: 127.0.0.1:53, tries: 3, interval: 100ms, timeout: 3s }
+      - kind: assigned_address
+        group: vip
+        spec: { interface: dummy0, ipv4: 10.0.0.128 }
+```
+
 #### Strategies
 
 A strategy turns the list of individual check results into a single
@@ -673,6 +547,200 @@ A strategy turns the list of individual check results into a single
 | `all` | **every** check failed |
 | `all_in_group` | every check of **any** group failed (checks are grouped by their `group` field; checks without `group` form one group) |
 | `at_least_n_percentage` | the ratio of failed checks exceeds `n` (from `strategy_options`: `{"n": <float>}`) |
+
+Example (down when more than half of the checks fail):
+
+```yaml
+services:
+  - name: web
+    check_interval: 10s
+    strategy: at_least_n_percentage
+    strategy_options: { n: 0.5 }
+    checks: [...]
+```
+
+### Available checks
+
+Check (implemented via Checker interface) is core concept in anycastd, allows
+writing well-tested piece of code to enable or disable announce. In anycastd
+most of checks could be written without any shell invocations i.e. in pure Go
+which is a preferable way. That's why there's no exec command check ;)
+
+For now the following checks are available:
+
+| Kind | Purpose | Metrics |
+| ---- | ------- | ------- |
+| [`assigned_address`](#assigned_address) | Ensures the IPv4 address is assigned on this host (optionally on a given interface) | - |
+| [`dns_lookup`](#dns_lookup) | Performs a DNS lookup against a resolver | - |
+| [`http_2xx`](#http_2xx) | Performs an HTTP request and expects a 2xx code | - |
+| [`icmp_ping`](#icmp_ping) | Pings a host | [yes](#icmp_ping-check) |
+| [`ntpq`](#ntpq) | Checks the local clock offset against a remote NTP server | [yes](#ntpq-check) |
+| [`tftp_rrq`](#tftp_rrq) | Performs a TFTP read request (optionally verifying a SHA-256) | - |
+| [`tls_certificate`](#tls_certificate) | Validates a TLS certificate and exposes its expiry | [yes](#tls_certificate-check) |
+
+Every check is configured as an entry of a service's `checks` list:
+
+```yaml
+checks:
+  - kind: <kind>   # one of the kinds above
+    group: web     # optional, only used by the all_in_group strategy
+    spec: { ... }  # checker-specific, documented below
+```
+
+Checks that take `tries`, `interval` and `timeout` (all required) retry the
+probe up to `tries` times, waiting `interval` between attempts, and fail only
+if no attempt succeeds. `interval` and `timeout` are Go durations (`100ms`,
+`3s`, ...).
+
+#### assigned_address
+
+Succeeds when the IPv4 address is assigned on the host. Useful to make sure the
+anycast VIP is actually configured (e.g. on `dummy0`) before announcing it.
+
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `ipv4` | yes | IPv4 address that must be assigned locally |
+| `interface` | no | If set, the address must be assigned on this interface |
+
+```yaml
+- kind: assigned_address
+  spec:
+    interface: dummy0
+    ipv4: 10.0.0.128
+```
+
+#### dns_lookup
+
+Resolves `query` through a specific resolver, e.g. a local DNS server being
+protected by the anycast address.
+
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `query` | yes | DNS name to resolve |
+| `resolver` | yes | Resolver as `host:port` |
+| `tries`, `interval`, `timeout` | yes | Retry parameters |
+
+```yaml
+- kind: dns_lookup
+  spec:
+    query: example.com
+    resolver: 127.0.0.1:53
+    tries: 3
+    interval: 100ms
+    timeout: 3s
+```
+
+#### http_2xx
+
+Sends an HTTP request and expects a `2xx` response.
+
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `url` | yes | Target URL |
+| `method` | yes | HTTP method (`GET`, `POST`, ...) |
+| `headers` | no | Map of extra request headers (use `Host` to set the virtual host) |
+| `payload` | no | Request body |
+| `tries`, `interval`, `timeout` | yes | Retry parameters |
+
+```yaml
+- kind: http_2xx
+  spec:
+    url: http://127.0.0.1:8080/healthz
+    method: GET
+    headers:
+      Host: example.com
+    tries: 3
+    interval: 100ms
+    timeout: 2s
+```
+
+#### icmp_ping
+
+Pings a host and fails on packet loss. Exposes RTT/loss metrics, see
+[icmp_ping metrics](#icmp_ping-check).
+
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `static.host` | yes | Host name or IP to ping |
+| `tries`, `interval`, `timeout` | yes | Retry parameters |
+
+```yaml
+- kind: icmp_ping
+  spec:
+    static:
+      host: 10.0.0.252
+    tries: 3
+    interval: 100ms
+    timeout: 5s
+```
+
+#### ntpq
+
+Compares the local clock with a remote NTP server, sending from `src_addr`.
+A verified offset above `offset_threshold` fails the check; an unverified or
+missing reply does **not** (only a verified failure withdraws the route).
+Exposes offset/RTT metrics, see [ntpq metrics](#ntpq-check).
+
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `server` | yes | NTP server host or IP |
+| `src_addr` | yes | Source IP (its family must match an IP-literal `server`) |
+| `offset_threshold` | yes | Maximum accepted clock offset |
+| `tries`, `interval`, `timeout` | yes | Retry parameters |
+
+```yaml
+- kind: ntpq
+  spec:
+    server: 0.pool.ntp.org
+    src_addr: 192.168.0.1
+    tries: 3
+    offset_threshold: 125ms
+    interval: 100ms
+    timeout: 5s
+```
+
+#### tftp_rrq
+
+Performs a TFTP read request (RRQ), e.g. for a PXE boot server.
+
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `url` | yes | `tftp://host:port/file` to fetch |
+| `expected_sha256` | no | 64-character hex digest the downloaded file must match |
+| `tries`, `interval`, `timeout` | yes | Retry parameters |
+
+```yaml
+- kind: tftp_rrq
+  spec:
+    url: tftp://127.0.0.1:69/lpxelinux.0
+    tries: 3
+    interval: 100ms
+    timeout: 5s
+```
+
+#### tls_certificate
+
+Validates a TLS certificate and exposes its remaining validity, see
+[tls_certificate metrics](#tls_certificate-check).
+
+| Field | Required | Description |
+| ----- | -------- | ----------- |
+| `local.path` | one of `local` / `remote` | Path to a certificate file on disk |
+| `remote.host` | one of `local` / `remote` | `host:port` of a TLS server to inspect |
+| `remote.insecure` | no | Skip chain verification of the remote server |
+| `common_name` | no | Expected certificate common name |
+| `dns_names` | no | DNS names the certificate must cover |
+| `ip_addresses` | no | IP addresses the certificate must cover |
+| `issuer` | no | Expected issuer |
+
+```yaml
+- kind: tls_certificate
+  spec:
+    local:
+      path: /etc/ssl/pki/cert.pem
+    dns_names:
+      - site.example.org
+```
 
 ### Hysteresis (anti-flap)
 
@@ -688,6 +756,17 @@ flapping (repeated UPDATEs, and on the wire a route that flickers). Per-service
   streak and vice versa);
 * both default to `1` (immediate, the legacy behaviour); a zero value in the
   config is treated as the default.
+
+Example (withdraw after 2 failing ticks, re-announce after 5 healthy ticks):
+
+```yaml
+services:
+  - name: http
+    check_interval: 5s
+    announce_threshold: 5   # recovery: 5 x 5s = 25s
+    denounce_threshold: 2   # outage:   2 x 5s = 10s
+    checks: [...]
+```
 
 The thresholds are independent — any positive values are allowed. Setting
 `denounce_threshold` smaller than `announce_threshold` yields a fast-withdraw
@@ -709,14 +788,28 @@ announced state while a streak is below its threshold.
 | `enabled` | yes | Start the Prometheus HTTP server and the GoBGP metrics poller |
 | `address` | yes | `host:port` to listen on; metrics are served on `/metrics` |
 
+Example:
+
+```yaml
+metrics:
+  enabled: true
+  address: 127.0.0.1:9090
+```
+
 The endpoint has **no TLS and no authentication**: bind it to a loopback or
 management address. See [Metrics](#metrics) for the exposed series.
 
 ### GoBGP engine & security notice
 
 anycastd can run on **GoBGP v3** (`engine: gobgpv3`) or **GoBGP v4**
-(`engine: gobgpv4`). Operators should be aware of the following security
-considerations:
+(`engine: gobgpv4`), selected in the config:
+
+```yaml
+announcer:
+  engine: gobgpv4   # recommended; "gobgpv3" is affected by CVE-2026-30405
+```
+
+Operators should be aware of the following security considerations:
 
 * **GoBGP v4** (pinned `v4.11.0`) is **not** affected by
   [CVE-2026-30405](https://github.com/osrg/gobgp/security/advisories/GHSA-4p9m-8gc4-rw2h)

@@ -231,6 +231,26 @@ the routes.
    with a [strategy](#strategies) (e.g. withdraw if *any* check fails, or only
    if *all* do).
 
+   **Optional: faster failover with BFD.** If the node or its link dies, the
+   routers only notice after the BGP hold timer expires (often tens of seconds).
+   Enabling [BFD](#bfd) lets them detect it in about a second:
+
+   ```yaml
+   announcer:
+     engine: gobgpv4          # BFD is GoBGP v4 only
+     local_address: 10.0.0.1  # required for the BFD session to come up
+     bfd:
+       enabled: true
+       min_tx_interval: 300ms
+       min_rx_interval: 300ms
+       multiplier: 3          # detection in ~900ms
+   ```
+
+   BFD must also be enabled on the router side, and UDP `3784` (`4784` for
+   multihop) must be reachable. It is **unauthenticated**, like BGP here. BFD
+   protects against node/link failure; service failures are still handled by
+   the checks above.
+
 3. Run it. anycastd is a compact daemon: run the Go binary under systemd, or
    use the container image (docker/podman/...), published alongside the
    binaries:

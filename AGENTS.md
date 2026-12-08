@@ -84,8 +84,9 @@ adding/removing targets.
 
 ## Configuration notes (quick reference)
 
-* Only two environment variables: `CONFIG_PATH` (default `/config.yaml`) and
-  `LOG_LEVEL` (default `WARN`). No CLI flags.
+* Only three environment variables: `CONFIG_PATH` (default `/config.yaml`),
+  `LOG_LEVEL` (default `WARN`) and `LOG_FORMAT` (`text` default, or `json`).
+  No CLI flags.
 * Config file is YAML or JSON; parsed/validated by `config.NewFromFile`.
 * The `engine` field is a required BGP-engine selector: `gobgpv3` or `gobgpv4`
   (no default).

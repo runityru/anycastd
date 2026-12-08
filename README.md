@@ -43,6 +43,10 @@ anycastd allows to set the following options via environment variables:
   * `ERROR`
   * `FATAL`
   * `PANIC`
+* `LOG_FORMAT` (ENUM, default: `text`) - log output format, one of `text`
+  (human-readable, with full timestamps) or `json` (one JSON object per line,
+  suited for log collectors such as Loki/ELK). An unsupported value aborts the
+  startup.
 
 ### Configuration file
 

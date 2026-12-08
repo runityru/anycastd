@@ -45,6 +45,41 @@ packages.
 +-------------+       +-------------+       +--------------+
 ```
 
+### Deployment view
+
+Each node runs one `anycastd` instance next to the service it protects. The
+embedded GoBGP speaker peers with the upstream routers and announces the anycast
+prefixes only while the local checks pass; routers then ECMP traffic over the
+nodes that currently announce the prefix.
+
+```mermaid
+flowchart LR
+    client([Clients]) -->|"VIP traffic"| routers
+
+    subgraph routers["BGP peers (routers)"]
+        r1["Router 1"]
+        r2["Router 2"]
+    end
+
+    subgraph node["Node (one anycastd per node)"]
+        direction TB
+        subgraph proc["anycastd process"]
+            svc["service loops"] --> ann["announcer"] --> gobgp["GoBGP v3 / v4"]
+            svc --> chk["checkers"]
+            metrics["HTTP /metrics"]
+        end
+        local["Local service (VIP on dummy0)"]
+        chk -. "probe" .-> local
+    end
+
+    gobgp <== "BGP TCP 179 / BFD UDP 3784,4784" ==> r1 & r2
+    routers -->|"only if prefix announced"| local
+    prom[("Prometheus")] -->|"scrape"| metrics
+```
+
+Control flow per node: `checkers` → `service` (strategy + hysteresis) →
+`announcer` (`AddPath` / `DeletePath`) → GoBGP → BGP `UPDATE` to peers.
+
 ### Components
 
 * **`cmd/anycastd`** — entry point. Reads environment variables, loads and

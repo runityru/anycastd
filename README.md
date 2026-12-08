@@ -13,6 +13,224 @@ wrong on particular node? anycastd is exactly for that! No bunch of dedicated
 services and stateful control on BGP routes and no semi-tested Python scripts
 anymore!
 
+## How it works
+
+### The idea
+
+Several nodes serve the **same virtual IP** (the *anycast* address, e.g.
+`10.0.0.128/32`). Each node runs anycastd next to the real service (DNS, HTTP,
+...). anycastd continuously health-checks the local service and:
+
+* **healthy** → the node announces the VIP prefix to its upstream routers via BGP;
+* **unhealthy** → the prefix is withdrawn, so routers stop sending traffic to
+  this node and ECMP spreads it over the remaining healthy nodes.
+
+No external controller and no shell scripts: the BGP speaker (GoBGP) is
+embedded in the daemon, and all checks are written in pure Go.
+
+### Deployment view
+
+```mermaid
+flowchart LR
+    client([Clients]) -->|"traffic to VIP 10.0.0.128"| r1 & r2
+
+    subgraph network["Network (BGP fabric)"]
+        r1["Router 1<br/>AS 65000"]
+        r2["Router 2<br/>AS 65000"]
+    end
+
+    subgraph nodeA["Node A (healthy)"]
+        direction TB
+        anycastdA["anycastd<br/>AS 65999<br/>embedded GoBGP"]
+        svcA["Local service<br/>(DNS / HTTP / ...)<br/>VIP on dummy0"]
+        anycastdA -. "health checks" .-> svcA
+    end
+
+    subgraph nodeB["Node B (unhealthy)"]
+        direction TB
+        anycastdB["anycastd<br/>AS 65999<br/>embedded GoBGP"]
+        svcB["Local service<br/>(failing)"]
+        anycastdB -. "health checks ✗" .-> svcB
+    end
+
+    anycastdA == "eBGP: ANNOUNCE 10.0.0.128/32" ==> r1
+    anycastdA == "eBGP: ANNOUNCE 10.0.0.128/32" ==> r2
+    anycastdB -. "prefix WITHDRAWN" .-> r1
+    anycastdB -. "prefix WITHDRAWN" .-> r2
+
+    r1 -->|"forward to healthy node only"| svcA
+    r2 --> svcA
+
+    prom[("Prometheus")] -->|"scrape :9090/metrics"| anycastdA
+    prom -->|"scrape :9090/metrics"| anycastdB
+```
+
+anycastd can run as a systemd unit or as a container (non-root, see
+[Usage](#usage)). It needs outbound/inbound TCP `179` towards its BGP peers
+(and UDP `3784`/`4784` when [BFD](#bfd) is enabled). The metrics endpoint is
+the only listening socket it opens itself.
+
+### Internal architecture
+
+```mermaid
+flowchart TB
+    cfg[/"config.yaml<br/>(CONFIG_PATH)"/] --> main
+
+    subgraph anycastd["anycastd process"]
+        main["cmd/anycastd<br/>wiring + signals"]
+
+        subgraph svc["service (one per configured service)"]
+            loop["check loop<br/>every check_interval"]
+            strat["strategy<br/>all / at_least_one /<br/>all_in_group / at_least_n_percentage"]
+            hyst["AttemptTracker<br/>announce_threshold /<br/>denounce_threshold"]
+            loop --> strat --> hyst
+        end
+
+        subgraph chk["checkers (registry)"]
+            c1["dns_lookup"]
+            c2["http_2xx"]
+            c3["tls_certificate"]
+            c4["assigned_address"]
+            c5["icmp_ping"]
+            c6["tftp_rrq"]
+            c7["ntpq"]
+        end
+
+        ann["announcer<br/>AddPath / DeletePath<br/>per route"]
+        drv["BGP driver<br/>gobgpv3 or gobgpv4<br/>(config: engine)"]
+        poll["metrics poller<br/>(peer / BFD state)"]
+        http["HTTP :9090<br/>/metrics"]
+
+        main --> svc
+        main --> drv
+        main --> http
+        loop -->|"Check(ctx)"| chk
+        hyst -->|"Announce / Denounce"| ann
+        ann --> drv
+        drv --> poll --> http
+        svc --> http
+        chk --> http
+    end
+
+    drv <==>|"BGP (TCP 179)<br/>+ BFD (UDP 3784/4784)"| peers(["BGP peers / routers"])
+    chk -->|"probe"| target(["Local service"])
+    http --> prom[("Prometheus")]
+```
+
+| Package | Role |
+| ------- | ---- |
+| `cmd/anycastd` | Reads env vars, loads the config, builds and starts everything |
+| `config` | YAML/JSON model and validation |
+| `checkers` | Checker interface + registry; one subpackage per `kind` |
+| `service` | Check loop, strategy, anti-flap hysteresis, core metrics |
+| `announcer` | Version-agnostic BGP contracts, route add/withdraw, metrics poller |
+| `announcer/gobgpv3`, `announcer/gobgpv4` | The two GoBGP-backed driver implementations |
+
+### Lifecycle of an announcement
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant S as service loop
+    participant C as checkers
+    participant T as AttemptTracker
+    participant A as announcer
+    participant B as GoBGP
+    participant R as BGP peers
+
+    loop every check_interval
+        S->>C: run every check (timed)
+        C-->>S: ok / error per check
+        S->>S: strategy → serviceDown?
+        Note over S: anycastd_service_up = raw result
+        S->>T: serviceDown
+        alt N healthy ticks (announce_threshold)
+            T-->>S: announce
+            S->>A: Announce()
+            A->>B: AddPath(prefix) per route
+            B->>R: BGP UPDATE (advertise)
+        else M failing ticks (denounce_threshold)
+            T-->>S: denounce
+            S->>A: Denounce()
+            A->>B: DeletePath(prefix) per route
+            B->>R: BGP UPDATE (withdraw)
+        else streak below threshold
+            T-->>S: hold (no change)
+        end
+    end
+```
+
+The announced state as seen from the service can be summarised as:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Withdrawn
+    Withdrawn --> Announced: announce_threshold consecutive healthy ticks
+    Announced --> Withdrawn: denounce_threshold consecutive failing ticks
+    Announced --> Announced: healthy tick or failing streak below threshold
+    Withdrawn --> Withdrawn: failing tick or healthy streak below threshold
+```
+
+On a cold start a healthy service is announced on its first tick (with the
+default thresholds of `1`). On shutdown (`SIGINT`/`SIGTERM`) or a fatal BGP
+engine error the process stops, which tears down the BGP sessions so peers drop
+the routes.
+
+## Quick start
+
+1. Pick the anycast prefix(es) and assign the address locally, typically on a
+   dummy interface so the service can bind to it:
+
+   ```sh
+   ip link add dummy0 type dummy && ip link set dummy0 up
+   ip addr add 10.0.0.128/32 dev dummy0
+   ```
+
+2. Write a minimal `config.yaml` (full reference [below](#configuration-file)):
+
+   ```yaml
+   announcer:
+     engine: gobgpv4
+     router_id: 10.3.3.3
+     local_address: 10.0.0.1
+     local_asn: 65999
+     routes:
+       - 10.0.0.128/32
+     peers:
+       - name: router_1
+         remote_address: 10.0.0.252
+         remote_asn: 65000
+   services:
+     - name: http
+       check_interval: 10s
+       checks:
+         - kind: http_2xx
+           spec:
+             url: http://10.0.0.128:8080/healthz
+             tries: 3
+             interval: 100ms
+             timeout: 2s
+   metrics:
+     enabled: true
+     address: 127.0.0.1:9090
+   ```
+
+3. Run it (binary or container):
+
+   ```sh
+   CONFIG_PATH=./config.yaml LOG_LEVEL=INFO ./anycastd
+   # or
+   docker run --network host -v $PWD/config.yaml:/config.yaml ghcr.io/runityru/anycastd
+   ```
+
+4. Verify: `curl -s 127.0.0.1:9090/metrics | grep anycastd_service_` — then
+   check on the router that the peer is `Established` and receives the prefix.
+   Stop the local service and watch the prefix being withdrawn after
+   `denounce_threshold × check_interval`.
+
+> The router side must accept the BGP session and ECMP the prefix across the
+> nodes; anycastd only controls the announce/withdraw side.
+
 ## Usage
 
 anycastd is written as a pretty compact daemon like application so it could
@@ -141,6 +359,46 @@ metrics:
   enabled: true
   address: 127.0.0.1:9090
 ```
+
+### Configuration reference (quick overview)
+
+| Section | Purpose |
+| ------- | ------- |
+| `announcer.engine` | BGP engine, `gobgpv3` or `gobgpv4` (required, no default) |
+| `announcer.router_id`, `local_asn` | Identity of this node in BGP |
+| `announcer.local_address` / `local_address6` | Source address of BGP sessions (required for multihop peers; recommended with BFD) |
+| `announcer.routes` | Prefixes announced while services are healthy (IPv4 routes need an IPv4 peer, IPv6 routes an IPv6 peer) |
+| `announcer.peers` | Upstream routers: `remote_address`, `remote_asn`, optional `enable_multihop` / `multihop_ttl` |
+| `announcer.bfd` | Optional fast failure detection, see [BFD](#bfd) |
+| `services[]` | One health-check loop per entry, see below |
+| `metrics` | Prometheus endpoint (`enabled`, `address`) |
+
+#### Service options
+
+| Field | Default | Description |
+| ----- | ------- | ----------- |
+| `name` | - | Service name, used as the `service` metric label |
+| `check_interval` | - | Time between two rounds of checks |
+| `strategy` | `at_least_one` | How individual check results are combined (see below) |
+| `strategy_options` | - | Parameters of the strategy (e.g. `{"n": 0.5}` for `at_least_n_percentage`) |
+| `announce_threshold` | `1` | Consecutive healthy ticks before announcing, see [Hysteresis](#hysteresis-anti-flap) |
+| `denounce_threshold` | `1` | Consecutive failing ticks before withdrawing |
+| `checks[]` | - | List of `{kind, spec, group?}` checks, see [Available checks](#available-checks) |
+
+All services share the announcer's `routes`: a prefix is announced when a
+service declares itself healthy and withdrawn when it does not.
+
+#### Strategies
+
+A strategy turns the list of individual check results into a single
+"service is down" decision (implemented in `service/strategy.go`):
+
+| Strategy | Service is considered **down** when... |
+| -------- | -------------------------------------- |
+| `at_least_one` (default) | **any** check failed |
+| `all` | **every** check failed |
+| `all_in_group` | every check of **any** group failed (checks are grouped by their `group` field; checks without `group` form one group) |
+| `at_least_n_percentage` | the ratio of failed checks exceeds `n` (from `strategy_options`: `{"n": <float>}`) |
 
 ### BFD
 

@@ -31,7 +31,7 @@ packages.
 ```text
 +--------------------------------------------------------------+
 | cmd/anycastd/main.go                                          |
-|   - envconfig (CONFIG_PATH, LOG_LEVEL)                        |
+|   - envconfig (CONFIG_PATH, LOG_LEVEL, LOG_FORMAT)            |
 |   - loads config, wires errgroup, signals                     |
 |   - builds driver spec, starts BGP driver, starts services    |
 +--------------------------------------------------------------+
@@ -85,8 +85,13 @@ The process is configured exclusively via environment variables through
 | ------------- | ----------- | -------------- | --------------------------------- |
 | `CONFIG_PATH` | `string`    | `/config.yaml` | Path to the YAML/JSON config file |
 | `LOG_LEVEL`   | `log.Level` | `WARN`         | Logging verbosity (logrus levels) |
+| `LOG_FORMAT`  | `string`    | `text`         | Log format: `text` or `json`      |
 
-Log output uses a logrus `TextFormatter` with `FullTimestamp = true`.
+Log output uses a logrus `TextFormatter` with `FullTimestamp = true` by default
+(`LOG_FORMAT=text`), or a logrus `JSONFormatter` (RFC 3339 nano timestamps, one
+JSON object per line) when `LOG_FORMAT=json`. Any other value is rejected at
+startup (`newLogFormatter` in `cmd/anycastd/logging.go`). The same formatter is
+shared with the GoBGP driver logger.
 
 ### 3.2 Configuration file
 
@@ -279,13 +284,13 @@ _service is down_):
 ### 4.1 Startup (cmd/anycastd/main.go)
 
 1. Register a signal context for `SIGINT` / `SIGTERM`.
-2. Read `CONFIG_PATH` / `LOG_LEVEL` via `envconfig.MustProcess`.
+2. Read `CONFIG_PATH` / `LOG_LEVEL` / `LOG_FORMAT` via `envconfig.MustProcess`.
 3. Load and validate the configuration (`config.NewFromFile`).
 4. **Engine selector:** `cfg.Announcer.Engine` selects the GoBGP backend —
    `gobgpv3` or `gobgpv4`. `newGoBGPDriver(engine, spec, *log.Logger)` returns
    the matching driver or aborts on an unknown engine. Config validation already
    restricts the selector to those two values, so the check is defense-in-depth.
-5. Configure logrus (level + `TextFormatter{FullTimestamp: true}`).
+5. Configure logrus (level + formatter selected by `LOG_FORMAT`, `text` or `json`).
 6. Create an `errgroup` with the signal context.
 7. Create the selected driver via `newGoBGPDriver` and run `driver.Serve()` on
    its **own goroutine, outside the cancellable errgroup** (both engines'
@@ -672,7 +677,7 @@ The security posture is **honest and limited by design**:
   `http.Server` with explicit timeouts (`ReadHeaderTimeout: 10s`,
   `ReadTimeout: 10s`, `WriteTimeout: 30s`, `IdleTimeout: 120s`) — **no TLS, no
   authentication**. Bind it to a loopback or protected interface.
-* **Configuration contains no secrets.** Only `CONFIG_PATH` and `LOG_LEVEL`
+* **Configuration contains no secrets.** Only `CONFIG_PATH`, `LOG_LEVEL` and `LOG_FORMAT`
   are read from the environment; the config file holds no credentials.
 * **No external gRPC listener.** GoBGP is started with `ListenPort: -1`, so the
   embedded gRPC server does not listen on an external port; anycastd drives it

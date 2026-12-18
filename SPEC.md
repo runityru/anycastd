@@ -478,7 +478,7 @@ each package's `init()`, and constructed at runtime by `checkers.NewCheckerByKin
 New checkers are wired into the binary by blank-importing their package in
 `cmd/anycastd/main.go`.
 
-The seven built-in checkers are:
+The eight built-in checkers are:
 
 | Kind               | Purpose                                                                                                                   | Metrics (see §7) |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------- | ---------------- |
@@ -487,6 +487,7 @@ The seven built-in checkers are:
 | `http_2xx`         | Performs an HTTP request and expects a 2xx status (`url`, `method`, `headers`, `payload`, `tries`, `interval`, `timeout`) | —                |
 | `icmp_ping`        | Pings `static.host` (`tries`, `interval`, `timeout`); fails on packet loss                                                | Yes              |
 | `ntpq`             | Checks the local clock offset against a remote NTP server from `src_addr` (`offset_threshold`)                            | Yes              |
+| `tcp_connect`      | Opens (then closes) a TCP connection to `address` (`host:port`; `tries`, `interval`, `timeout`)                           | —                |
 | `tftp_rrq`         | Performs a TFTP read request (RRQ) to `url`; optionally validates `expected_sha256`                                       | —                |
 | `tls_certificate`  | Validates a TLS certificate (local file or remote host) and exposes expiry via metrics                                    | Yes              |
 
@@ -495,6 +496,14 @@ The seven built-in checkers are:
 * `local: {path}` or `remote: {host, insecure}` — exactly one is required.
 * `common_name`, `dns_names`, `ip_addresses`, `issuer` — optional expectations
   checked against the server certificate.
+
+### `tcp_connect` spec
+
+* `address` — `host:port` to connect to (required, must include the port).
+* `tries`, `interval`, `timeout` — all required. The check succeeds as soon as
+  one connection is established and fails when all `tries` failed; `timeout`
+  bounds each connection attempt. No data is sent or read, only the TCP
+  handshake is verified. The wait between tries honours context cancellation.
 
 ### `icmp_ping` spec
 

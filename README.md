@@ -123,6 +123,12 @@ services:
           tries: 3
           interval: 100ms
           timeout: 5s
+      - kind: tcp_connect
+        spec:
+          address: 127.0.0.1:5432
+          tries: 3
+          interval: 100ms
+          timeout: 2s
       - kind: tftp_rrq
         spec:
           url: tftp://127.0.0.1:69/lpxelinux.0
@@ -263,6 +269,7 @@ For now the following checks are available:
 * dns_lookup - performs DNS lookup
 * http_2xx - performs HTTP check and expects 2xx code
 * icmp_ping - performs ICMP ping to the specified host
+* tcp_connect - checks that a TCP connection to `host:port` can be established
 * tftp_rrq - performs TFTP GET request to specified URL
 * ntpq - checks local clock offset against remote NTP server from specific addr
 * tls_certificate - performs TLS certificate validation & provide expiration

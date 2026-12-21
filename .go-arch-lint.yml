@@ -50,6 +50,8 @@ components:
     in: checkers/icmp_ping
   checkers/ntpq:
     in: checkers/ntpq
+  checkers/tcp_connect:
+    in: checkers/tcp_connect
   checkers/tftp_rrq:
     in: checkers/tftp_rrq
   checkers/tls_certificate:
@@ -90,6 +92,9 @@ deps:
     mayDependOn:
       - checkers
   checkers/ntpq:
+    mayDependOn:
+      - checkers
+  checkers/tcp_connect:
     mayDependOn:
       - checkers
   checkers/tftp_rrq:

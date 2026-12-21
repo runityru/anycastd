@@ -68,7 +68,11 @@ adding/removing targets.
      `init()`, using namespace `anycastd`.
   7. Blank-import the new package in `cmd/anycastd/main.go`
      (`_ "github.com/runityru/anycastd/checkers/mycheck"`).
-  8. Add a YAML example to `README.md` and document the checker + its metrics
+  8. Declare the package in `.go-arch-lint.yml`: a `components` entry
+     (`checkers/<name>: {in: checkers/<name>}`) and a `deps` entry with
+     `mayDependOn: [checkers]`. Otherwise `make arch` fails with
+     "not attached to any component in archfile".
+  9. Add a YAML example to `README.md` and document the checker + its metrics
      in `README.md` and `SPEC.md`.
 
 ## Mocks and testing

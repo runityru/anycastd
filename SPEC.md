@@ -262,15 +262,15 @@ safe.
 
 ### 3.5 `service`
 
-| Field                | Type            | Required | Notes                                                                                         |
-| ------------------   | --------------- | -------- | --------------------------------------------------------------------------------------------- |
-| `name`               | `string`        | yes      | Service name (used in metrics labels)                                                         |
-| `check_interval`     | `time.Duration` | yes      | Interval between check rounds                                                                 |
-| `strategy`           | `string`        | no       | One of `all`, `at_least_one`, `all_in_group`, `at_least_n_percentage`; default `at_least_one` |
+| Field                | Type            | Required                         | Notes                                                                                                                                                              |
+| -------------------- | --------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `name`               | `string`        | yes                              | Service name (used in metrics labels)                                                                                                                              |
+| `check_interval`     | `time.Duration` | yes                              | Interval between check rounds                                                                                                                                      |
+| `strategy`           | `string`        | no                               | One of `all`, `at_least_one`, `all_in_group`, `at_least_n_percentage`; default `at_least_one`                                                                      |
 | `strategy_options`   | JSON blob       | only for `at_least_n_percentage` | Parameters of the strategy (`n` for `at_least_n_percentage`); ignored by the others. Missing options for `at_least_n_percentage` abort startup (JSON decode error) |
-| `announce_threshold` | `int`           | no       | Announce after N consecutive healthy ticks; default `1` (immediate); `>= 1`                   |
-| `denounce_threshold` | `int`           | no       | Denounce after M consecutive failing ticks; default `1` (immediate); `>= 1`                   |
-| `checks`             | `[]Check`       | yes      | At least one check                                                                            |
+| `announce_threshold` | `int`           | no                               | Announce after N consecutive healthy ticks; default `1` (immediate); `>= 1`                                                                                        |
+| `denounce_threshold` | `int`           | no                               | Denounce after M consecutive failing ticks; default `1` (immediate); `>= 1`                                                                                        |
+| `checks`             | `[]Check`       | yes                              | At least one check                                                                                                                                                 |
 
 **Anti-flap (attempt tracker):** `announce_threshold` and `denounce_threshold`
 implement anti-flap hysteresis on the announce/denounce lifecycle. The service
@@ -704,8 +704,8 @@ exposed under the `anycastd` namespace.
 
 **`tls_certificate`:**
 
-| Metric                                    | Type  | Labels          | Description                           |
-| ----------------------------------------- | ----- | --------------- | ------------------------------------- |
+| Metric                                    | Type  | Labels          | Description                                                                                                                                               |
+| ----------------------------------------- | ----- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `anycastd_certificate_expires_in_seconds` | gauge | `check`, `path` | Seconds since the certificate `NotAfter`: **negative while valid** (minus the remaining time), positive once expired; `path` is empty for `remote` checks |
 
 **`icmp_ping`:**

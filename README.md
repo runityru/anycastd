@@ -1019,8 +1019,8 @@ Some checkers provide their own metrics in addition to the common check metrics:
 
 #### tls_certificate check
 
-| Metric name                             | Labels      | Type  | Description                                  |
-| --------------------------------------- | ----------- | ----- | -------------------------------------------- |
+| Metric name                             | Labels      | Type  | Description                                                                                                                                               |
+| --------------------------------------- | ----------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | anycastd_certificate_expires_in_seconds | check, path | gauge | Seconds since the certificate `NotAfter`: **negative while valid** (minus the remaining time), positive once expired. `path` is empty for `remote` checks |
 
 #### icmp_ping check

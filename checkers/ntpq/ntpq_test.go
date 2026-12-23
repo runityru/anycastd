@@ -36,6 +36,8 @@ func TestSpec(t *testing.T) {
 	r.Equal(125*time.Millisecond, n.offsetThreshold)
 	r.Equal(100*time.Millisecond, n.interval)
 	r.Equal(5*time.Second, n.timeout)
+	r.True(n.failOnUnverified)
+	r.Equal(uint8(11), n.maxStratum)
 }
 
 func TestCheck(t *testing.T) {
@@ -60,13 +62,19 @@ func TestCheck(t *testing.T) {
 	notInSync.Leap = ntp.LeapNotInSync
 	kod := resp(150 * time.Millisecond)
 	kod.Stratum = 0
+	atLimit := resp(10 * time.Millisecond)
+	atLimit.Stratum = 11
+	overLimit := resp(10 * time.Millisecond)
+	overLimit.Stratum = 12
 	noReply := (*ntp.Response)(nil)
 
 	tcs := []struct {
-		name       string
-		responses  []*ntp.Response
-		expError   string
-		unverified bool
+		name             string
+		responses        []*ntp.Response
+		expError         string
+		unverified       bool
+		failOnUnverified bool
+		maxStratum       uint8
 	}{
 		{name: "offset within threshold", responses: []*ntp.Response{ok}},
 		{name: "negative offset within threshold", responses: []*ntp.Response{resp(-10 * time.Millisecond)}},
@@ -96,6 +104,77 @@ func TestCheck(t *testing.T) {
 		{name: "reference leap not in sync", responses: []*ntp.Response{notInSync}, unverified: true},
 		{name: "kiss of death", responses: []*ntp.Response{kod}, unverified: true},
 		{name: "no reply", responses: []*ntp.Response{noReply, noReply, noReply}, unverified: true},
+		{
+			name:             "fail on no reply",
+			responses:        []*ntp.Response{noReply, noReply, noReply},
+			expError:         "i/o timeout",
+			unverified:       true,
+			failOnUnverified: true,
+		},
+		{
+			name:             "fail on unverified replies",
+			responses:        []*ntp.Response{notInSync, unsynced, kod},
+			expError:         "stratum 0",
+			unverified:       true,
+			failOnUnverified: true,
+		},
+		{
+			name:             "recovers after unverified replies",
+			responses:        []*ntp.Response{noReply, unsynced, ok},
+			failOnUnverified: true,
+		},
+		{
+			name:             "unverified replies after offset failure",
+			responses:        []*ntp.Response{tooBig, kod, noReply},
+			expError:         "150ms exceeds 125ms: offset is too big",
+			failOnUnverified: true,
+		},
+		{name: "stratum unlimited", responses: []*ntp.Response{overLimit}},
+		{name: "stratum at limit", responses: []*ntp.Response{atLimit}, maxStratum: 11},
+		{
+			name:       "stratum over limit",
+			responses:  []*ntp.Response{overLimit, overLimit, overLimit},
+			expError:   "12 exceeds 11: stratum is too high",
+			maxStratum: 11,
+		},
+		{
+			name:       "unsynchronized reference over limit",
+			responses:  []*ntp.Response{unsynced, unsynced, unsynced},
+			expError:   "16 exceeds 11: stratum is too high",
+			unverified: true,
+			maxStratum: 11,
+		},
+		{
+			name:       "kiss of death with stratum limit",
+			responses:  []*ntp.Response{kod},
+			unverified: true,
+			maxStratum: 11,
+		},
+		{
+			name:       "recovers after stratum over limit",
+			responses:  []*ntp.Response{overLimit, unsynced, ok},
+			maxStratum: 11,
+		},
+		{
+			name:       "no reply after stratum over limit",
+			responses:  []*ntp.Response{overLimit, noReply, noReply},
+			expError:   "12 exceeds 11: stratum is too high",
+			maxStratum: 11,
+		},
+		{
+			name:       "unverified retry after unsynchronized reference over limit",
+			responses:  []*ntp.Response{unsynced, kod},
+			expError:   "16 exceeds 11: stratum is too high",
+			unverified: true,
+			maxStratum: 11,
+		},
+		{
+			name:             "unverified replies after stratum over limit",
+			responses:        []*ntp.Response{overLimit, kod, noReply},
+			expError:         "12 exceeds 11: stratum is too high",
+			failOnUnverified: true,
+			maxStratum:       11,
+		},
 	}
 
 	const server, srcAddr = "pool.ntp.org", "192.168.0.1"
@@ -104,12 +183,14 @@ func TestCheck(t *testing.T) {
 			r := require.New(t)
 
 			l, err := New(spec{
-				Server:          server,
-				SrcAddr:         srcAddr,
-				Tries:           3,
-				OffsetThreshold: th.Duration(125 * time.Millisecond),
-				Interval:        th.Duration(time.Millisecond),
-				Timeout:         th.Duration(5 * time.Second),
+				Server:           server,
+				SrcAddr:          srcAddr,
+				Tries:            3,
+				OffsetThreshold:  th.Duration(125 * time.Millisecond),
+				Interval:         th.Duration(time.Millisecond),
+				Timeout:          th.Duration(5 * time.Second),
+				FailOnUnverified: tc.failOnUnverified,
+				MaxStratum:       tc.maxStratum,
 			})
 			r.NoError(err)
 

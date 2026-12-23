@@ -511,9 +511,11 @@ The seven built-in checkers are:
 * `server` (host or IP), `src_addr` (source IP; family must match an IP-literal
   server).
 * `tries`, `offset_threshold`, `interval`, `timeout`.
-* A verified offset exceeding the threshold withdraws the route; an unverified
-  or missing reply leaves the route announced (only a verified failure
-  withdraws).
+* `fail_on_unverified` — `true` or `false`, default `false`.
+* A verified offset exceeding the threshold fails the check. With
+  `fail_on_unverified` off, a run with no verified reply passes, and an
+  unverified reply ends the retries. With it on, unverified replies use the
+  remaining `tries`, and a run with no verified reply fails.
 
 ## 7. Prometheus Metrics
 

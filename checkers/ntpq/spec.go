@@ -10,12 +10,13 @@ import (
 )
 
 type spec struct {
-	Server          string      `json:"server"`
-	SrcAddr         string      `json:"src_addr"`
-	Tries           uint8       `json:"tries"`
-	OffsetThreshold th.Duration `json:"offset_threshold"`
-	Interval        th.Duration `json:"interval"`
-	Timeout         th.Duration `json:"timeout"`
+	Server           string      `json:"server"`
+	SrcAddr          string      `json:"src_addr"`
+	Tries            uint8       `json:"tries"`
+	OffsetThreshold  th.Duration `json:"offset_threshold"`
+	Interval         th.Duration `json:"interval"`
+	Timeout          th.Duration `json:"timeout"`
+	FailOnUnverified bool        `json:"fail_on_unverified"`
 }
 
 func (s spec) Validate() error {

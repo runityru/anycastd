@@ -59,12 +59,13 @@ var (
 )
 
 type ntpq struct {
-	server          string
-	srcAddr         string
-	tries           uint8
-	offsetThreshold time.Duration
-	interval        time.Duration
-	timeout         time.Duration
+	server           string
+	srcAddr          string
+	tries            uint8
+	offsetThreshold  time.Duration
+	interval         time.Duration
+	timeout          time.Duration
+	failOnUnverified bool
 
 	queryFn func(string, ntp.QueryOptions) (*ntp.Response, error)
 }
@@ -86,13 +87,14 @@ func New(s spec) (checkers.Checker, error) {
 	}
 
 	return &ntpq{
-		server:          s.Server,
-		srcAddr:         s.SrcAddr,
-		tries:           s.Tries,
-		offsetThreshold: s.OffsetThreshold.TimeDuration(),
-		interval:        s.Interval.TimeDuration(),
-		timeout:         s.Timeout.TimeDuration(),
-		queryFn:         ntp.QueryWithOptions,
+		server:           s.Server,
+		srcAddr:          s.SrcAddr,
+		tries:            s.Tries,
+		offsetThreshold:  s.OffsetThreshold.TimeDuration(),
+		interval:         s.Interval.TimeDuration(),
+		timeout:          s.Timeout.TimeDuration(),
+		failOnUnverified: s.FailOnUnverified,
+		queryFn:          ntp.QueryWithOptions,
 	}, nil
 }
 
@@ -129,7 +131,7 @@ func (d *ntpq) Check(ctx context.Context) error {
 			"check":   checkName,
 			"attempt": i + 1,
 		}).Infof("error received: %s", err)
-		if errors.Is(err, errUnverified) {
+		if errors.Is(err, errUnverified) && !d.failOnUnverified {
 			break
 		}
 
@@ -143,10 +145,16 @@ func (d *ntpq) Check(ctx context.Context) error {
 		)
 	}
 
-	// No reply or an unverified reply leaves the route announced; only a verified offset failure withdraws it.
 	ntpUnverified.WithLabelValues(checkName, d.server, d.srcAddr).Inc()
 	ntpOffset.DeleteLabelValues(checkName, d.server, d.srcAddr)
 	ntpRtt.DeleteLabelValues(checkName, d.server, d.srcAddr)
+	if d.failOnUnverified {
+		return errors.Errorf(
+			"check failed: %d tries with %s interval; last error: `%s`",
+			d.tries, d.interval, lastErr,
+		)
+	}
+
 	log.WithFields(log.Fields{
 		"check": checkName,
 	}).Warnf("reference %s cannot verify local clock: %s", d.server, lastErr)

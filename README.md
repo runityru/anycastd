@@ -141,6 +141,7 @@ services:
           offset_threshold: 125ms
           interval: 100ms
           timeout: 5s
+          fail_on_unverified: false # optional, true or false, default false
 metrics:
   enabled: true
   address: 127.0.0.1:9090

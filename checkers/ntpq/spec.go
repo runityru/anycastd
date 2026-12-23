@@ -17,6 +17,7 @@ type spec struct {
 	Interval         th.Duration `json:"interval"`
 	Timeout          th.Duration `json:"timeout"`
 	FailOnUnverified bool        `json:"fail_on_unverified"`
+	MaxStratum       uint8       `json:"max_stratum"`
 }
 
 func (s spec) Validate() error {
@@ -27,6 +28,7 @@ func (s spec) Validate() error {
 		validation.Field(&s.OffsetThreshold, validation.Required),
 		validation.Field(&s.Interval, validation.Required),
 		validation.Field(&s.Timeout, validation.Required),
+		validation.Field(&s.MaxStratum, validation.Max(uint8(15))),
 	)
 }
 

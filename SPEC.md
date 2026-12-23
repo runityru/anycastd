@@ -512,10 +512,17 @@ The seven built-in checkers are:
   server).
 * `tries`, `offset_threshold`, `interval`, `timeout`.
 * `fail_on_unverified` — `true` or `false`, default `false`.
+* `max_stratum` — highest accepted stratum, `0..15`, default `0` (no stratum
+  check). A reply above it, unsynchronised stratum 16 included, fails the check
+  whatever `fail_on_unverified` is, and uses the remaining `tries`. Stratum 0
+  (kiss-of-death) counts as unverified.
+* Any good reply passes the run; an offset or stratum failure followed by
+  missing or unverified replies fails it.
 * A verified offset exceeding the threshold fails the check. With
-  `fail_on_unverified` off, a run with no verified reply passes, and an
-  unverified reply ends the retries. With it on, unverified replies use the
-  remaining `tries`, and a run with no verified reply fails.
+  `fail_on_unverified` off, a run with only missing replies or unverified
+  replies within `max_stratum` passes, and such an unverified reply ends the
+  retries. With it on, unverified replies use the remaining `tries`, and a run
+  with no verified reply fails.
 
 ## 7. Prometheus Metrics
 

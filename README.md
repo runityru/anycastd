@@ -142,6 +142,7 @@ services:
           interval: 100ms
           timeout: 5s
           fail_on_unverified: false # optional, true or false, default false
+          max_stratum: 11 # optional, 0..15, default 0 (no stratum check)
 metrics:
   enabled: true
   address: 127.0.0.1:9090

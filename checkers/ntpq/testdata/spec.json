@@ -5,5 +5,6 @@
     "offset_threshold": "125ms",
     "interval": "100ms",
     "timeout": "5s",
-    "fail_on_unverified": true
+    "fail_on_unverified": true,
+    "max_stratum": 11
 }

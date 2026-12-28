@@ -10,12 +10,14 @@ import (
 )
 
 type spec struct {
-	Server          string      `json:"server"`
-	SrcAddr         string      `json:"src_addr"`
-	Tries           uint8       `json:"tries"`
-	OffsetThreshold th.Duration `json:"offset_threshold"`
-	Interval        th.Duration `json:"interval"`
-	Timeout         th.Duration `json:"timeout"`
+	Server           string      `json:"server"`
+	SrcAddr          string      `json:"src_addr"`
+	Tries            uint8       `json:"tries"`
+	OffsetThreshold  th.Duration `json:"offset_threshold"`
+	Interval         th.Duration `json:"interval"`
+	Timeout          th.Duration `json:"timeout"`
+	FailOnUnverified bool        `json:"fail_on_unverified"`
+	MaxStratum       uint8       `json:"max_stratum"`
 }
 
 func (s spec) Validate() error {
@@ -26,6 +28,7 @@ func (s spec) Validate() error {
 		validation.Field(&s.OffsetThreshold, validation.Required),
 		validation.Field(&s.Interval, validation.Required),
 		validation.Field(&s.Timeout, validation.Required),
+		validation.Field(&s.MaxStratum, validation.Max(uint8(15))),
 	)
 }
 

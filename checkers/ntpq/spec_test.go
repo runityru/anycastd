@@ -146,6 +146,31 @@ func TestSpecValidation(t *testing.T) {
 			expError: errors.New("offset_threshold: cannot be blank."),
 		},
 		{
+			name: "highest max_stratum",
+			in: spec{
+				Server:          "pool.ntp.org",
+				SrcAddr:         "192.168.0.1",
+				OffsetThreshold: th.Duration(125 * time.Millisecond),
+				Tries:           3,
+				Interval:        th.Duration(1 * time.Second),
+				Timeout:         th.Duration(5 * time.Second),
+				MaxStratum:      15,
+			},
+		},
+		{
+			name: "max_stratum out of range",
+			in: spec{
+				Server:          "pool.ntp.org",
+				SrcAddr:         "192.168.0.1",
+				OffsetThreshold: th.Duration(125 * time.Millisecond),
+				Tries:           3,
+				Interval:        th.Duration(1 * time.Second),
+				Timeout:         th.Duration(5 * time.Second),
+				MaxStratum:      16,
+			},
+			expError: errors.New("max_stratum: must be no greater than 15."),
+		},
+		{
 			name: "empty spec",
 			in:   spec{},
 			expError: errors.New(
